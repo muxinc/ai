@@ -127,7 +127,7 @@ export const MUX_AI_ERROR_CODES = {
   INVALID_SCOPE: "invalid_scope",
   /** Existing tracks block writing the output track under the chosen replacement policy. Facts: `reason` (`policy_fail`, `not_generated`, `name_collision`, `primary_audio`), `conflictingTracks` and the target track, plus `sourceRestored` and `restoredTrackId` when a source track was deleted first. */
   TRACK_REPLACEMENT_BLOCKED: "track_replacement_blocked",
-  /** An option's value can't be used. Facts: `parameter` (the caller's option name), `reason` (`too_many`, `empty`, `too_long`, `disallowed_characters`, `not_normalized`, `multiline`, `required_with`, `conflicts_with`, `not_allowed`, `one_of_required`, `audio_only`, `not_positive`, `invalid_format`, `duplicate`) and the values the reason names: `count` and `max`, `index` (0-based entry), `length` and `maxLength`, `characters`, `with` and `withValue` (the other option), `allowed` and `value`, `parameters` (the options to choose from), `format` (what the value must look like). `duplicate` is a list of keyed entries that repeats a key (`value`). */
+  /** An option's value can't be used. Facts: `parameter` (the caller's option name), `reason` (`too_many`, `empty`, `too_long`, `disallowed_characters`, `not_normalized`, `multiline`, `required_with`, `conflicts_with`, `not_allowed`, `one_of_required`, `audio_only`, `not_positive`, `invalid_format`, `duplicate`) and the values the reason names: `count` and `max`, `index` (0-based entry), `length` and `maxLength`, `characters`, `with` and `withValue` (the other option), `allowed` and `value`, `parameters` (the options to choose from), `format` (what the value must look like, with the rejected `value` when it's a keyed entry's key). `duplicate` is a list of keyed entries that repeats a key (`value`). */
   INVALID_PARAMETER: "invalid_parameter",
   /** A numeric option is outside its allowed range. Facts: `parameter` (the caller's option name), `value`, `min`, `max`, `integer` when it must be a whole number, and `unit` when the bounds have one. The public wording names the bound that was crossed. */
   PARAMETER_OUT_OF_RANGE: "parameter_out_of_range",
@@ -865,6 +865,10 @@ function scrubDetail(detail: string, context?: string): string {
  * Use this in catch blocks that re-throw, so a classified error from a callee
  * keeps its classification, including one a step threw after Workflow DevKit wrapped it
  * (see {@link classifiedErrorOf}). Token usage carries over either way.
+ *
+ * Pass `facts` naming the operation that failed (`call`, or the ids it worked on): an
+ * unclassified error's `message` isn't a fact, so without them the record can't say where
+ * the failure happened.
  */
 export function wrapError(error: unknown, message: string, facts?: MuxAiErrorFacts): never {
   // Workflow DevKit's control flow (e.g. a replay divergence) passes through untouched.
@@ -910,5 +914,16 @@ export function internalError(message: string, facts?: MuxAiErrorFacts, cause?: 
 
 /** Exhaustiveness guard for switch statements over closed unions. */
 export function assertNever(value: never, what = "value"): never {
-  throw internalError(`Unexpected ${what}: ${String(value)}`);
+  throw internalError(`Unexpected ${what}: ${String(value)}`, { what, value: unexpectedValueFact(value) });
+}
+
+/** The unexpected value as a fact: a short primitive as is, anything else by its type. */
+function unexpectedValueFact(value: unknown): MuxAiErrorFactValue {
+  if (typeof value === "string") {
+    return value.slice(0, 100);
+  }
+  if (typeof value === "number" || typeof value === "boolean" || value === null) {
+    return value;
+  }
+  return `<${typeof value}>`;
 }

@@ -282,7 +282,8 @@ function assertKeyedItems(items: readonly GenerateTextKeyedItem[], noun: string,
     if (!KEY_PATTERN.test(key ?? "")) {
       throw invalidOptionError(
         `${noun} key "${key}" must be lowercase snake_case beginning with a letter, up to 64 characters.`,
-        { parameter: `${parameter}[${index}].key`, reason: "invalid_format", format: KEY_FORMAT },
+        // The rejected key is the caller's own input, bounded; the wording doesn't echo it.
+        { parameter: `${parameter}[${index}].key`, reason: "invalid_format", format: KEY_FORMAT, ...(key === undefined ? {} : { value: String(key).slice(0, 100) }) },
         [parameter],
       );
     }

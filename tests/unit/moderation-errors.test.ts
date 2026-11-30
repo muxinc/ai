@@ -31,6 +31,7 @@ const {
 const { resolveMuxSigningContext } = await import("../../src/lib/workflow-credentials");
 const { getThumbnailUrlsFromTimestamps } = await import("../../src/lib/thumbnail-urls");
 const { MuxAiError } = await import("../../src/lib/mux-ai-error");
+const { toPublicError } = await import("../../src/lib/public-error");
 const { providerNotConfiguredError } = await import("../../src/lib/provider-config-errors");
 const { getModerationScores } = await import("../../src/workflows/moderation");
 
@@ -520,5 +521,51 @@ describe("getModerationScores classified errors: every sample failed", () => {
     for (const score of result.thumbnailScores) {
       expect(score).not.toHaveProperty("failure");
     }
+  });
+});
+
+describe("every sample failing", () => {
+  it("lists each failed thumbnail by time with its failure's code, never its URL", async () => {
+    mockFetch.mockResolvedValue(jsonResponse(405, {}));
+
+    const error = await moderationError("asset-123", { provider: "hive" });
+
+    expect(error.facts.failedSamples).toEqual([
+      { call: "moderate_thumbnails", time: 0, code: "provider_quota_exhausted" },
+      { call: "moderate_thumbnails", time: 10, code: "provider_quota_exhausted" },
+    ]);
+    expect(JSON.stringify(error.facts)).not.toContain("token=secret");
+  });
+
+  it("lists each failed transcript window by its bounds", async () => {
+    vi.mocked(isAudioOnlyAsset).mockReturnValue(true);
+    vi.mocked(getPlaybackIdForAsset).mockResolvedValue(asset({ id: "asset-audio", withTextTrack: true }));
+    mockFetch.mockImplementation(async url =>
+      String(url).endsWith(".vtt") ? vttResponse(VTT_BODY) : jsonResponse(400, { error: { code: "invalid_value" } }));
+
+    const error = await moderationError("asset-audio", { provider: "openai" });
+
+    expect(error.facts.failedSamples).toEqual([
+      expect.objectContaining({ call: "moderate_transcript", startTime: expect.any(Number), endTime: expect.any(Number) }),
+    ]);
+  });
+
+  it("lists a sample that failed outside the moderation call without a code", async () => {
+    vi.mocked(getApiKeyFromEnv).mockRejectedValue(new Error("GOOGLE_VISION_API_KEY is not set"));
+
+    const error = await moderationError("asset-123", { provider: "google-vision-api" });
+
+    expect(error.facts.failedSamples).toEqual([
+      { call: "moderate_thumbnails", time: 0 },
+      { call: "moderate_thumbnails", time: 10 },
+    ]);
+  });
+
+  it("keeps the failed-sample list internal", async () => {
+    mockFetch.mockResolvedValue(jsonResponse(405, {}));
+
+    const error = await moderationError("asset-123", { provider: "hive" });
+
+    expect(JSON.stringify(toPublicError(error))).not.toContain("failedSamples");
   });
 });

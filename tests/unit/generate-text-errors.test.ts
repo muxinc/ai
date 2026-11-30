@@ -76,3 +76,13 @@ describe("generateText option validation", () => {
     expect(JSON.stringify(view)).not.toContain("limerick");
   });
 });
+
+describe("a malformed artifact key", () => {
+  it("records the rejected key, bounded", () => {
+    expect(rejection({ artifacts: [{ key: "Post-1" }] })).toMatchObject({
+      code: "invalid_parameter",
+      facts: { parameter: "artifacts[0].key", reason: "invalid_format", value: "Post-1" },
+    });
+    expect(rejection({ artifacts: [{ key: "K".repeat(300) }] }).facts.value).toBe("K".repeat(100));
+  });
+});

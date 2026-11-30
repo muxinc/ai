@@ -233,3 +233,25 @@ describe("stripUrlQueries", () => {
     expect(stripUrlQueries("bad https://[::1?token=x")).toBe("bad https://[::1?…");
   });
 });
+
+describe("assertNever facts", () => {
+  const thrown = (value: unknown, what?: string) => {
+    try {
+      assertNever(value as never, what);
+    } catch (error) {
+      return error as MuxAiError;
+    }
+    throw new Error("assertNever returned");
+  };
+
+  it("records what was unexpected and the value", () => {
+    expect(thrown("x", "phase")).toMatchObject({ type: "server_error", source: "internal", facts: { what: "phase", value: "x" } });
+    expect(thrown(3).facts).toEqual({ what: "value", value: 3 });
+  });
+
+  it("bounds a long string and records anything else by its type", () => {
+    expect(thrown("a".repeat(500)).facts.value).toHaveLength(100);
+    expect(thrown({ secret: "token" }).facts).toEqual({ what: "value", value: "<object>" });
+    expect(thrown(undefined).facts.value).toBe("<undefined>");
+  });
+});

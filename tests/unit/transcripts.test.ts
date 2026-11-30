@@ -390,6 +390,15 @@ describe("fetchTranscriptForAsset with classified errors", () => {
     });
   });
 
+  it("records which operation failed for an unclassified failure while reading the transcript", async () => {
+    // A body that isn't text breaks parsing: the SDK's own failure, not Mux's.
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, text: vi.fn().mockResolvedValue(undefined) }));
+
+    const error = await fetchTranscriptForAsset(asset, "playback-1", { required: true, classifiedErrors: true }).catch(e => e);
+
+    expect(error).toMatchObject({ type: "server_error", source: "internal", facts: { call: "fetch_transcript" } });
+  });
+
   it("codes an empty transcript as transcript_empty", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, text: vi.fn().mockResolvedValue("WEBVTT\n\n") }));
 

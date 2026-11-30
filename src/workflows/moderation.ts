@@ -6,7 +6,7 @@ import { googleVisionCallError } from "../lib/google-vision-errors.ts";
 import { hiveCallError } from "../lib/hive-errors.ts";
 import type { ImageDownloadErrorOptions, ImageDownloadOptions } from "../lib/image-download.ts";
 import { downloadImagesAsBase64 } from "../lib/image-download.ts";
-import type { MuxAiErrorFacts, MuxAiErrorInit } from "../lib/mux-ai-error.ts";
+import type { MuxAiErrorFacts, MuxAiErrorFactValue, MuxAiErrorInit } from "../lib/mux-ai-error.ts";
 import {
   assertNever,
   internalError,
@@ -1382,6 +1382,18 @@ function isSampleSpecific(error: MuxAiError): boolean {
  *    can't fix, else the first.
  * It keeps that error's classification and adds the run's facts.
  */
+/** How many failed samples the all-failed error lists; `sampleCount` says how many there were. */
+const MAX_FAILED_SAMPLE_FACTS = 20;
+
+/** Each failed sample by its call, time or window, and its failure's code: never its URL or the provider's text. */
+function failedSamplesFact(failed: ReadonlyArray<{ call: ModerationCall; sample: MuxAiErrorFacts; failure?: MuxAiError }>): MuxAiErrorFactValue[] {
+  return failed.slice(0, MAX_FAILED_SAMPLE_FACTS).map(({ call, sample, failure }) => ({
+    call,
+    ...sample,
+    ...(failure?.code && { code: failure.code }),
+  }));
+}
+
 function allSamplesFailedError(
   message: string,
   failures: Array<{ call: ModerationCall; failure?: MuxAiError }>,
@@ -1718,9 +1730,10 @@ async function getModerationScoresInternal(
     label: string;
     call: "moderate_thumbnails" | "moderate_transcript";
     failure?: MuxAiError;
+    sample: MuxAiErrorFacts;
   }> = [
-    ...thumbnailScores.map(s => ({ ...s, label: s.time === undefined ? "thumbnail" : `thumbnail at ${s.time}s`, call: "moderate_thumbnails" as const })),
-    ...transcriptScores.map(s => ({ ...s, error: s.error ?? false, label: `transcript window ${s.startTime}-${s.endTime}s`, call: "moderate_transcript" as const })),
+    ...thumbnailScores.map(s => ({ ...s, label: s.time === undefined ? "thumbnail" : `thumbnail at ${s.time}s`, call: "moderate_thumbnails" as const, sample: (s.time === undefined ? {} : { time: s.time }) as MuxAiErrorFacts })),
+    ...transcriptScores.map(s => ({ ...s, error: s.error ?? false, label: `transcript window ${s.startTime}-${s.endTime}s`, call: "moderate_transcript" as const, sample: { startTime: s.startTime, endTime: s.endTime } })),
   ];
   const failed = allScores.filter(s => s.error);
   const successful = allScores.filter(s => !s.error);
@@ -1729,7 +1742,7 @@ async function getModerationScoresInternal(
     throw allSamplesFailedError(
       `Moderation failed for all ${allScores.length} sample(s): ${details}`,
       failed,
-      { provider, ...(model && { model }), assetId, sampleCount: allScores.length },
+      { provider, ...(model && { model }), assetId, sampleCount: allScores.length, failedSamples: failedSamplesFact(failed) },
     );
   }
 
