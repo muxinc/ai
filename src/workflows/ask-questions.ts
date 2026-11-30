@@ -136,9 +136,8 @@ export interface QuestionAnswer {
   /** Whether the question was skipped due to irrelevance to the asset content */
   skipped: boolean;
   /**
-   * Seconds from the start of the asset to the moment that best supports the
-   * answer. Omitted when the answer doesn't rest on a single moment, or when
-   * the question was skipped.
+   * Seconds from the start of the asset to the supporting moment.
+   * Omitted unless a single moment supports the answer, or when skipped.
    */
   timestamp?: number;
 }
@@ -446,7 +445,7 @@ const AUDIO_ONLY_SYSTEM_PROMPT = promptDedent`
   <timestamp_guidance>
     Leave timestamp null unless the answer depends on something said at a
     particular moment. Then set timestamp to the time, in seconds from the
-    start of the asset, of the moment that best shows it:
+    start of the asset, of the moment that best supports it:
     - Use the start time of the transcript line or cue that contains the evidence
     - Use only times given in the input; never estimate a time
     - Set timestamp to null when the answer is about the recording as a whole

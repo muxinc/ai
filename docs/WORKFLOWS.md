@@ -203,7 +203,7 @@ const result = await askQuestions("your-mux-asset-id", [
 console.log(result.answers[0].answer); // "yes" or "no" by default
 console.log(result.answers[0].confidence); // 0.0-1.0 confidence score
 console.log(result.answers[0].reasoning); // AI's explanation
-console.log(result.answers[0].timestamp); // Seconds into the asset where the evidence is, when one moment supports the answer
+console.log(result.answers[0].timestamp); // Seconds from the start of the asset to the supporting moment (omitted if none)
 ```
 
 ### Multiple Questions
