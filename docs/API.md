@@ -262,7 +262,7 @@ Answer questions about asset content by analyzing storyboard frames and optional
 - `model?: string` - AI model to use. Defaults per provider: `gpt-5.6-luna` at medium reasoning (OpenAI), `claude-sonnet-5-5` (Anthropic), `gemini-3-flash-preview` (Google). Baseten and OpenAI-compatible endpoints have no default — pass `model` or set the `BASETEN_MODEL` / `OPENAI_COMPATIBLE_MODEL` environment variable.
 - `languageCode?: string` - Language code for transcript track selection (e.g., 'en', 'fr'). When omitted, prefers English if available.
 - `includeTranscript?: boolean` - Include transcript in analysis (default: true, required for audio-only assets)
-- `cleanTranscript?: boolean` - Convert the transcript from WebVTT to plain text (default: true)
+- `cleanTranscript?: boolean` - Convert the transcript from WebVTT to timestamped plain text (default: true)
 - `imageSubmissionMode?: 'url' | 'base64'` - How to submit storyboard to AI providers (default: 'url'). When Mux reports the storyboard's frame times, the storyboard is downloaded, labeled with frame numbers and sent inline regardless.
 - `imageDownloadOptions?: object` - Options for image download when the storyboard is labeled or using base64 mode
   - `timeout?: number` - Request timeout in milliseconds (default: 10000)

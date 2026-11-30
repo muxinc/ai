@@ -254,7 +254,7 @@ const result = await askQuestions(assetId, questions, {
   provider: "openai", // "openai", "anthropic", "google", "baseten", or "openai-compatible" (default: "openai")
   model: "gpt-5-mini", // Override default model
   includeTranscript: true, // Include transcript (default: true)
-  cleanTranscript: true, // Convert the transcript from WebVTT to plain text (default: true)
+  cleanTranscript: true, // Convert the transcript from WebVTT to timestamped plain text (default: true)
   imageSubmissionMode: "url", // "url" or "base64" (default: "url")
   storyboardWidth: 640 // Storyboard resolution in pixels (default: 640)
 });

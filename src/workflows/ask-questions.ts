@@ -153,7 +153,7 @@ export interface AskQuestionsOptions extends ScopedMuxAIOptions {
   languageCode?: string;
   /** Fetch transcript alongside storyboard (defaults to true, required for audio-only assets). */
   includeTranscript?: boolean;
-  /** Convert the transcript from WebVTT to plain text (defaults to true). */
+  /** Convert the transcript from WebVTT to timestamped plain text (defaults to true). */
   cleanTranscript?: boolean;
   /**
    * How storyboard should be delivered to the provider (defaults to 'url').
