@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.72.1](https://github.com/muxinc/ai/compare/v0.72.0...v0.72.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **providers:** default Anthropic to claude-sonnet-5-5 now that 4.5 is retired ([#358](https://github.com/muxinc/ai/issues/358)) ([fab65dc](https://github.com/muxinc/ai/commit/fab65dca449b2ee2271915f734645e98f0419294))
+
 ## [0.72.0](https://github.com/muxinc/ai/compare/v0.71.0...v0.72.0) (2026-11-30)
 
 
