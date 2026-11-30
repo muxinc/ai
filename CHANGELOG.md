@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.72.0](https://github.com/muxinc/ai/compare/v0.71.0...v0.72.0) (2026-11-30)
+
+
+### Features
+
+* **errors:** record in facts what four errors only said in their messages ([#356](https://github.com/muxinc/ai/issues/356)) ([20650e4](https://github.com/muxinc/ai/commit/20650e4a2572088ad5d1ef7c24c6b119394c6e3b))
+
 ## [0.71.0](https://github.com/muxinc/ai/compare/v0.70.1...v0.71.0) (2026-11-25)
 
 
