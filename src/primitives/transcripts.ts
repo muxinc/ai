@@ -845,7 +845,7 @@ export async function fetchTranscriptDataForUrl(
     return { transcriptText };
   } catch (error) {
     if (options.classifiedErrors) {
-      wrapError(error, "Failed to fetch transcript");
+      wrapError(error, "Failed to fetch transcript", { call: "fetch_transcript" });
     }
     legacyWrapError(error, "Failed to fetch transcript");
   }
