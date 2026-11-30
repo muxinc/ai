@@ -55,7 +55,7 @@ import {
 } from "../lib/workflow-scope.ts";
 import { getStoryboardFrames, getStoryboardUrl } from "../primitives/storyboards.ts";
 import type { StoryboardFrame } from "../primitives/storyboards.ts";
-import { extractTextFromVTT, fetchTranscriptForAsset, parseVTTCues } from "../primitives/transcripts.ts";
+import { fetchTranscriptForAsset, parseVTTCues } from "../primitives/transcripts.ts";
 import type { ImageSubmissionMode, ScopedMuxAIOptions, TokenUsage, WorkflowCredentialsInput } from "../types.ts";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1074,11 +1074,10 @@ async function askQuestionsInternal(
         }) :
       undefined;
   const transcriptVtt = transcriptResult?.transcriptText ?? "";
-  const transcriptText = cleanTranscript ? extractTextFromVTT(transcriptVtt) : transcriptVtt;
-  const promptTranscript = cleanTranscript ?
+  const transcriptText = cleanTranscript ?
       parseVTTCues(transcriptVtt).map(cue => `[${cue.startTime}s] ${cue.text}`).join("\n") :
     transcriptVtt;
-  if (isAudioOnly && !promptTranscript) {
+  if (isAudioOnly && !transcriptText) {
     throw new MuxAiError("No usable content found in transcript.", {
       code: MUX_AI_ERROR_CODES.TRANSCRIPT_EMPTY,
       type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
@@ -1090,7 +1089,7 @@ async function askQuestionsInternal(
   // Build the user prompt with questions (each with their allowed answers or free-form format) and optional transcript
   const userPrompt = buildUserPrompt({
     questions: normalizedQuestions,
-    transcriptText: promptTranscript,
+    transcriptText,
     isCleanTranscript: cleanTranscript,
     isAudioOnly,
     maxFreeFormAnswerLength,

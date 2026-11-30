@@ -128,10 +128,10 @@ describe("askQuestions timestamps", () => {
     expect(vi.mocked(getStoryboardUrl).mock.calls[0][1]).toBe(800);
   });
 
-  it("keeps returning the transcript as plain text", async () => {
+  it("returns the timestamped transcript the model was given", async () => {
     const result = await askQuestions("asset-123", QUESTION);
 
-    expect(result.transcriptText).toBe("These are my reading glasses.");
+    expect(result.transcriptText).toBe("[12.5s] These are my reading glasses.");
   });
 
   it("passes raw WebVTT through when cleanTranscript is false", async () => {
