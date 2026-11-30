@@ -53,6 +53,12 @@ describe("language model deprecations", () => {
     expect(warning).toContain("2026-10-01");
   });
 
+  it("rejects the retired Claude Sonnet 4.5 and points callers to Claude Sonnet 5.5", () => {
+    expect(DEFAULT_LANGUAGE_MODELS.anthropic).toBe("claude-sonnet-5-5");
+    expect(() => resolveLanguageModelConfig({ provider: "anthropic", model: "claude-sonnet-4-5" }))
+      .toThrow(/model="claude-sonnet-4-5".*model="claude-sonnet-5-5"/);
+  });
+
   it("warns once per deprecated model during grace period", () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 

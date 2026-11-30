@@ -74,7 +74,7 @@ export interface ResolvedModel<P extends SupportedProvider = SupportedProvider> 
 export const DEFAULT_LANGUAGE_MODELS: { [K in EvalSupportedProvider]: ModelIdByProvider[K] } = {
   // GPT-5.6 models default to medium reasoning when no effort is specified.
   openai: "gpt-5.6-luna",
-  anthropic: "claude-sonnet-4-5",
+  anthropic: "claude-sonnet-5-5",
   google: "gemini-3-flash-preview",
 };
 
@@ -165,7 +165,7 @@ export function getDefaultEmbeddingModel<P extends SupportedEmbeddingProvider = 
  */
 export const LANGUAGE_MODELS: { [K in EvalSupportedProvider]: ModelIdByProvider[K][] } = {
   openai: ["gpt-5.6-luna", "gpt-5.1", "gpt-5-mini"],
-  anthropic: ["claude-sonnet-4-5"],
+  anthropic: ["claude-sonnet-5-5"],
   google: ["gemini-3-flash-preview", "gemini-3.1-flash-lite", "gemini-2.5-flash"],
 };
 
@@ -219,6 +219,15 @@ export const LANGUAGE_MODEL_DEPRECATIONS: LanguageModelDeprecation[] = [
     deprecatedOn: "2026-05-12",
     sunsetOn: "2026-05-25",
     reason: "Google shut down Gemini 3.1 Flash-Lite Preview on 2026-05-25.",
+  },
+  {
+    provider: "anthropic",
+    modelId: "claude-sonnet-4-5",
+    replacementModelId: "claude-sonnet-5-5",
+    phase: "blocked",
+    deprecatedOn: "2026-11-30",
+    sunsetOn: "2026-11-30",
+    reason: "Anthropic retired Claude Sonnet 4.5 on 2026-11-30.",
   },
 ];
 
@@ -508,10 +517,10 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
 
   // Anthropic models
   // Reference: https://www.anthropic.com/pricing
-  "claude-sonnet-4-5": {
-    inputPerMillion: 3.00,
-    outputPerMillion: 15.00,
-    cachedInputPerMillion: 0.30,
+  "claude-sonnet-5-5": {
+    inputPerMillion: 2.00,
+    outputPerMillion: 10.00,
+    cachedInputPerMillion: 0.10,
     pricingUrl: "https://www.anthropic.com/pricing",
   },
 
