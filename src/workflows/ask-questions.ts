@@ -323,10 +323,9 @@ const SYSTEM_PROMPT = promptDedent`
   </answer_guidelines>
 
   <timestamp_guidance>
-    Leave timestamp null unless the answer depends on something that happens
-    at a particular moment, such as an event, a line of speech, a piece of
-    on-screen text or a particular shot. Then set timestamp to the time, in
-    seconds from the start of the asset, of the moment that best shows it:
+    If the question can be answered by a particular frame or cue, set
+    timestamp to that frame's or cue's start time. Otherwise, set timestamp
+    to null.
     - For visual evidence, find the number printed just below that frame and
       use the time listed for it in <storyboard_frames>
     - For spoken evidence, use the start time of the transcript line or cue that contains it
@@ -443,9 +442,8 @@ const AUDIO_ONLY_SYSTEM_PROMPT = promptDedent`
   </answer_guidelines>
 
   <timestamp_guidance>
-    Leave timestamp null unless the answer depends on something said at a
-    particular moment. Then set timestamp to the time, in seconds from the
-    start of the asset, of the moment that best supports it:
+    If the question can be answered by a particular cue, set timestamp to
+    that cue's start time. Otherwise, set timestamp to null.
     - Use the start time of the transcript line or cue that contains the evidence
     - Use only times given in the input; never estimate a time
     - Set timestamp to null when the answer is about the recording as a whole
