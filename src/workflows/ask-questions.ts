@@ -196,7 +196,7 @@ export interface AskQuestionsResult {
   storyboardUrl?: string;
   /** Token usage from the AI provider (for efficiency/cost analysis). */
   usage?: TokenUsage;
-  /** Raw transcript text used for analysis (when includeTranscript is true). */
+  /** Transcript text used for analysis (when includeTranscript is true). */
   transcriptText?: string;
   /**
    * Aggregate report of output-side scrubbing performed during this call.

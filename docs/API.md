@@ -288,7 +288,7 @@ interface AskQuestionsResult {
   }>;
   storyboardUrl?: string; // URL to analyzed storyboard (undefined for audio-only assets)
   usage?: TokenUsage; // Token usage from the AI provider
-  transcriptText?: string; // Raw transcript (when includeTranscript is true)
+  transcriptText?: string; // Transcript text used for analysis (when includeTranscript is true)
 }
 ```
 
