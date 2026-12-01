@@ -105,7 +105,7 @@ beforeEach(() => {
     { startTime: 0, row: 0, column: 0, width: 284, height: 160 },
     { startTime: 4.986, row: 0, column: 1, width: 284, height: 160 },
   ]);
-  vi.mocked(downloadImageAsBase64).mockResolvedValue({ buffer: STORYBOARD_BYTES } as any);
+  vi.mocked(downloadImageAsBase64).mockResolvedValue({ buffer: STORYBOARD_BYTES, contentType: "image/png" } as any);
   vi.mocked(labelStoryboardFrames).mockResolvedValue(LABELED_BYTES);
   mockModelAnswers([ANSWER]);
 });
@@ -197,29 +197,24 @@ describe("askQuestions timestamps", () => {
 
     const result = await askQuestions("asset-123", QUESTION);
 
-    expect(imagePart()).toEqual({ type: "image", image: STORYBOARD_BYTES, mediaType: "image/jpeg" });
+    expect(imagePart()).toEqual({ type: "image", image: STORYBOARD_BYTES, mediaType: "image/png" });
     expect(userPrompt()).not.toContain("storyboard_frames");
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("answering without frame times"), expect.any(Error));
     expect(result.answers).toHaveLength(1);
   });
 
-  it.each(["url", "base64"] as const)("fails when the storyboard can't be downloaded in %s mode", async (imageSubmissionMode) => {
+  it("fails when the storyboard can't be downloaded", async () => {
     vi.mocked(downloadImageAsBase64).mockRejectedValue(new Error("HTTP 503"));
 
-    await expect(askQuestions("asset-123", QUESTION, { imageSubmissionMode })).rejects.toThrow("HTTP 503");
+    await expect(askQuestions("asset-123", QUESTION)).rejects.toThrow("HTTP 503");
     expect(generateText).not.toHaveBeenCalled();
   });
 
-  it("answers without frame times when they can't be fetched", async () => {
+  it("fails when frame times can't be fetched", async () => {
     vi.mocked(getStoryboardFrames).mockRejectedValue(new Error("socket hang up"));
-    vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    const result = await askQuestions("asset-123", QUESTION);
-
-    expect(userPrompt()).not.toContain("storyboard_frames");
-    expect(labelStoryboardFrames).not.toHaveBeenCalled();
-    expect(imagePart()).toEqual({ type: "image", image: "https://image.example/storyboard.jpg" });
-    expect(result.answers).toHaveLength(1);
+    await expect(askQuestions("asset-123", QUESTION)).rejects.toThrow("socket hang up");
+    expect(generateText).not.toHaveBeenCalled();
   });
 
   it("doesn't fetch frame times for an audio-only asset", async () => {

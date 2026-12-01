@@ -263,8 +263,8 @@ Answer questions about asset content by analyzing storyboard frames and optional
 - `languageCode?: string` - Language code for transcript track selection (e.g., 'en', 'fr'). When omitted, prefers English if available.
 - `includeTranscript?: boolean` - Include transcript in analysis (default: true, required for audio-only assets)
 - `cleanTranscript?: boolean` - Convert the transcript from WebVTT to timestamped plain text (default: true)
-- `imageSubmissionMode?: 'url' | 'base64'` - How to submit storyboard to AI providers (default: 'url'). When Mux reports the storyboard's frame times, the storyboard is downloaded, labeled with frame numbers and sent inline regardless.
-- `imageDownloadOptions?: object` - Options for image download when the storyboard is labeled or using base64 mode
+- `imageSubmissionMode?: 'url' | 'base64'` - Deprecated and ignored. askQuestions always downloads and labels the storyboard
+- `imageDownloadOptions?: object` - Options for the storyboard download
   - `timeout?: number` - Request timeout in milliseconds (default: 10000)
   - `retries?: number` - Maximum retry attempts (default: 3)
   - `retryDelay?: number` - Base delay between retries in milliseconds (default: 1000)

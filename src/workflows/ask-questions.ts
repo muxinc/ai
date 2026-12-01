@@ -154,13 +154,9 @@ export interface AskQuestionsOptions extends ScopedMuxAIOptions {
   includeTranscript?: boolean;
   /** Convert the transcript from WebVTT to timestamped plain text (defaults to true). */
   cleanTranscript?: boolean;
-  /**
-   * How storyboard should be delivered to the provider (defaults to 'url').
-   * When Mux reports the storyboard's frame times, the storyboard is
-   * downloaded, labeled with frame numbers and sent inline regardless.
-   */
+  /** @deprecated Ignored. askQuestions always downloads and labels the storyboard. */
   imageSubmissionMode?: ImageSubmissionMode;
-  /** Fine-tune storyboard downloads (when the storyboard is labeled or imageSubmissionMode === 'base64'). */
+  /** Fine-tune storyboard downloads. */
   imageDownloadOptions?: ImageDownloadOptions;
   /** Storyboard width in pixels (defaults to 640). */
   storyboardWidth?: number;
@@ -725,16 +721,6 @@ interface AnalysisResponse {
   unexpectedAnswerKeys: string[][];
 }
 
-async function fetchImageAsBase64(
-  imageUrl: string,
-  imageDownloadOptions?: ImageDownloadOptions,
-): Promise<string> {
-  "use step";
-
-  const downloadResult = await downloadImageAsBase64(imageUrl, imageDownloadOptions, { classifiedErrors: true, call: "fetch_storyboard" });
-  return downloadResult.base64Data;
-}
-
 interface AnalyzeQuestionsInput {
   provider: SupportedProvider;
   modelId: string;
@@ -742,8 +728,7 @@ interface AnalyzeQuestionsInput {
   systemPrompt: string;
   normalizedQuestions: NormalizedQuestion[];
   maxFreeFormAnswerLength: number;
-  imageDataUrl?: string;
-  labeledStoryboard?: {
+  storyboard?: {
     url: string;
     frames: StoryboardFrame[];
     downloadOptions?: ImageDownloadOptions;
@@ -788,23 +773,22 @@ async function analyzeQuestions({
   systemPrompt,
   normalizedQuestions,
   maxFreeFormAnswerLength,
-  imageDataUrl,
-  labeledStoryboard,
+  storyboard,
   credentials,
 }: AnalyzeQuestionsInput): Promise<AnalysisResponse> {
   "use step";
   const model = await createLanguageModelFromConfig(provider, modelId, credentials);
-  let image: string | Uint8Array | undefined = imageDataUrl;
+  let image: { data: Uint8Array; mediaType: string } | undefined;
   let prompt = userPrompt;
-  if (labeledStoryboard) {
-    const { url, frames, downloadOptions } = labeledStoryboard;
-    const { buffer } = await downloadImageAsBase64(url, downloadOptions, { classifiedErrors: true, call: "fetch_storyboard" });
+  if (storyboard) {
+    const { url, frames, downloadOptions } = storyboard;
+    const { buffer, contentType } = await downloadImageAsBase64(url, downloadOptions, { classifiedErrors: true, call: "fetch_storyboard" });
     try {
-      image = await labelStoryboardFrames(buffer, frames);
+      image = { data: await labelStoryboardFrames(buffer, frames), mediaType: "image/jpeg" };
       prompt = `${renderStoryboardFramesSection(frames)}\n\n${userPrompt}`;
     } catch (error) {
       console.warn("[@mux/ai] Failed to label storyboard frames; answering without frame times:", error);
-      image = buffer;
+      image = { data: buffer, mediaType: contentType };
     }
   }
 
@@ -826,7 +810,7 @@ async function analyzeQuestions({
         content: image ?
             [
               { type: "text", text: prompt },
-              { type: "image", image, ...(image instanceof Uint8Array && { mediaType: "image/jpeg" }) },
+              { type: "image", image: image.data, mediaType: image.mediaType },
             ] :
           prompt,
       },
@@ -1013,7 +997,6 @@ async function askQuestionsInternal(
     languageCode,
     includeTranscript = true,
     cleanTranscript = true,
-    imageSubmissionMode = "url",
     imageDownloadOptions,
     storyboardWidth = 640,
     credentials,
@@ -1097,27 +1080,14 @@ async function askQuestionsInternal(
   const systemPrompt = buildSystemPrompt(isAudioOnly, hasFreeForm, maxFreeFormAnswerLength);
 
   // Video analysis sends the storyboard; audio-only analysis uses the transcript only.
-  let imageUrl: string | undefined;
-  let imageDataUrl: string | undefined;
-  let storyboardFrames: StoryboardFrame[] = [];
+  let storyboard: AnalyzeQuestionsInput["storyboard"];
   if (!isAudioOnly) {
-    storyboardFrames = await getStoryboardFrames(playbackId, storyboardWidth, policy === "signed", credentials, storyboardScope).catch((error: unknown) => {
-      console.warn("[@mux/ai] Failed to fetch storyboard frame times:", error);
-      return [];
-    });
     // Generate storyboard URL (signed if needed)
-    imageUrl = await getStoryboardUrl(
-      playbackId,
-      storyboardWidth,
-      policy === "signed",
-      credentials,
-      storyboardScope,
-    );
-    if (!storyboardFrames.length) {
-      imageDataUrl = imageSubmissionMode === "base64" ?
-          await fetchImageAsBase64(imageUrl, imageDownloadOptions) :
-        imageUrl;
-    }
+    const [url, frames] = await Promise.all([
+      getStoryboardUrl(playbackId, storyboardWidth, policy === "signed", credentials, storyboardScope),
+      getStoryboardFrames(playbackId, storyboardWidth, policy === "signed", credentials, storyboardScope),
+    ]);
+    storyboard = { url, frames, downloadOptions: imageDownloadOptions };
   }
 
   const modelFacts: MuxAiErrorFacts = { call: "answer_questions", provider: modelConfig.provider, model: modelConfig.modelId, assetId };
@@ -1128,14 +1098,7 @@ async function askQuestionsInternal(
     systemPrompt,
     normalizedQuestions,
     maxFreeFormAnswerLength,
-    imageDataUrl,
-    ...(imageUrl && storyboardFrames.length && {
-      labeledStoryboard: {
-        url: imageUrl,
-        frames: storyboardFrames,
-        downloadOptions: imageDownloadOptions,
-      },
-    }),
+    storyboard,
     credentials,
   }).catch((error: unknown) => wrapError(error, `Failed to analyze ${isAudioOnly ? "audio" : "video"} questions with ${modelConfig.provider}`, modelFacts));
 
@@ -1268,7 +1231,7 @@ async function askQuestionsInternal(
   return {
     assetId,
     answers,
-    storyboardUrl: imageUrl,
+    storyboardUrl: storyboard?.url,
     usage: {
       ...analysisResponse.usage,
       metadata: {
