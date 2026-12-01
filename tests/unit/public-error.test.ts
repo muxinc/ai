@@ -299,6 +299,8 @@ describe("public wording of the SDK's failures", () => {
     ["an artifact maxLength under its minimum", "parameter_out_of_range", { parameter: "artifacts[0].maxLength.value", value: 4, min: 5, max: 3000, integer: true, unit: "words", inputs: ["artifacts"] }, "artifacts[0].maxLength.value must be at least 5 words (received 4)."],
     ["an artifact maxLength over its channel's ceiling", "parameter_out_of_range", { parameter: "artifacts[0].maxLength.value", value: 300, min: 10, max: 280, integer: true, unit: "characters", channel: "x", inputs: ["artifacts"] }, "artifacts[0].maxLength.value must be at most 280 characters (received 300)."],
     // Variants not covered above.
+    ["a scope too short to work with", "invalid_scope", { reason: "too_short", startTime: 10, endTime: 10.0004 }, "The requested time range (10s to 10.0004s) covers too little of the asset to work with. Use a longer range."],
+    ["a scope too short to work with, bounds unknown", "invalid_scope", { reason: "too_short" }, "The requested time range covers too little of the asset to work with. Use a longer range."],
     ["a scope without a reason", "invalid_scope", { startTime: 1.0001, endTime: 1.0004 }, "The requested time range can't be used for this asset."],
     ["a scope with no shots in it", "invalid_scope", { reason: "no_shots", startTime: 10, endTime: 12 }, "The requested time range can't be used for this asset."],
     ["a static rendition that wasn't ready in time", "static_rendition_timeout", { assetId: "asset-1", waitedMs: 600_000, maxWaitMs: 600_000, lastStatus: "preparing" }, "The asset's static rendition wasn't ready in time. Please try again in a moment."],

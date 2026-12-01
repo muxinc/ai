@@ -131,6 +131,10 @@ function scopeMessage(facts: MuxAiErrorFacts): string {
       return "The transcript has no content in the requested time range.";
     case "no_scenes":
       return "The requested time range doesn't include the start of any scene.";
+    case "too_short":
+      return facts.startTime !== undefined && facts.endTime !== undefined ?
+        `The requested time range (${text(facts.startTime)}s to ${text(facts.endTime)}s) covers too little of the asset to work with. Use a longer range.` :
+        "The requested time range covers too little of the asset to work with. Use a longer range.";
     default:
       return "The requested time range can't be used for this asset.";
   }

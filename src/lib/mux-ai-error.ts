@@ -123,7 +123,7 @@ export type ErrorCatalogEntry<TType extends string = string, TDependency extends
  * them. Codes name the condition, never the vendor.
  */
 export const MUX_AI_ERROR_CODES = {
-  /** The requested time range is invalid, or has nothing to work with. Facts: `reason` (`invalid_start_time`, `invalid_end_time`, `exceeds_duration`, `empty_range`, `no_video`, `no_transcript`, `no_scenes`) and the bounds involved (`videoEndTime` for `no_video`). */
+  /** The requested time range is invalid, or has nothing to work with. Facts: `reason` (`invalid_start_time`, `invalid_end_time`, `exceeds_duration`, `empty_range`, `no_video`, `no_transcript`, `no_scenes`, `too_short`: the part of the asset in the range is too short to sample or measure) and the bounds involved (`videoEndTime` for `no_video`). */
   INVALID_SCOPE: "invalid_scope",
   /** Existing tracks block writing the output track under the chosen replacement policy. Facts: `reason` (`policy_fail`, `not_generated`, `name_collision`, `primary_audio`), `conflictingTracks` and the target track, plus `sourceRestored` and `restoredTrackId` when a source track was deleted first. */
   TRACK_REPLACEMENT_BLOCKED: "track_replacement_blocked",
