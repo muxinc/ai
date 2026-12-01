@@ -284,7 +284,7 @@ interface AskQuestionsResult {
     confidence: number; // Confidence score (0.0-1.0)
     reasoning: string; // AI's explanation based on observable evidence or why the question was skipped
     skipped: boolean; // True when the question was not answerable from the asset content
-    timestamp?: number; // Seconds from the start of the asset to the supporting moment. Omitted unless a single moment supports the answer, or when skipped
+    timestamp?: number; // Seconds from the start of the asset to the supporting moment. Omitted unless a single moment supports the answer
   }>;
   storyboardUrl?: string; // URL to analyzed storyboard (undefined for audio-only assets)
   usage?: TokenUsage; // Token usage from the AI provider

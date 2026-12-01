@@ -137,7 +137,7 @@ export interface QuestionAnswer {
   skipped: boolean;
   /**
    * Seconds from the start of the asset to the supporting moment.
-   * Omitted unless a single moment supports the answer, or when skipped.
+   * Omitted unless a single moment supports the answer.
    */
   timestamp?: number;
 }
