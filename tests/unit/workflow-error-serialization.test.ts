@@ -218,6 +218,8 @@ describe("sDK errors across Workflow step boundaries", () => {
     const [step, workflow] = await Promise.all([loadErrors("step"), loadErrors("workflow")]);
     const error = new step.MuxAiError("Failed to create the text track on Mux", {
       code: "dependency_rate_limited",
+      type: "capacity_error",
+      source: "upstream",
       dependency: "mux_video",
       facts: { call: "create_track", status: 429, retryAfterMs: 2000 },
     });
