@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.73.0](https://github.com/muxinc/ai/compare/v0.72.1...v0.73.0) (2026-12-02)
+
+
+### Features
+
+* **errors:** word an invalid_scope range too short to work with ([#360](https://github.com/muxinc/ai/issues/360)) ([5dff533](https://github.com/muxinc/ai/commit/5dff53377d4e8f86790ae033f86acc50550879f4))
+
 ## [0.72.1](https://github.com/muxinc/ai/compare/v0.72.0...v0.72.1) (2026-11-30)
 
 
