@@ -55,6 +55,7 @@ Analyzes a Mux video or audio asset and returns AI-generated metadata.
   - `description?: string` - Override description generation guidance
   - `keywords?: string` - Override keywords generation guidance
   - `qualityGuidelines?: string` - Override quality guidelines
+- `providerOptions?: ProviderOptions` - AI SDK provider options for the summary call. When omitted, OpenAI models known to support it get `reasoningEffort: "none"`. Passing this replaces that default.
 
 **Returns:**
 
@@ -520,6 +521,7 @@ Edits a caption track using LLM-powered profanity censorship, static find/replac
     - `'mask'`: `shit` → `????` (question marks matching word length)
   - `alwaysCensor?: string[]` - Words to always censor regardless of LLM output
   - `neverCensor?: string[]` - Words to never censor even if the LLM flags them (takes precedence over `alwaysCensor`)
+- `providerOptions?: ProviderOptions` - AI SDK provider options for the profanity detection call. When omitted, OpenAI models known to support it get `reasoningEffort: "none"`. Passing this replaces that default.
 - `replacements?: Array<{ find: string; replace: string; caseSensitive?: boolean }>` - Static find/replace pairs (optional, no LLM needed). Each entry matches case-sensitively by default; set `caseSensitive: false` to match regardless of case.
 - `speakerReplacements?: Array<{ find: string; replace: string }>` - Replaces bracketed speaker labels at the start of cues without changing matching words in spoken caption content.
 - `uploadToMux?: boolean` - Whether to upload edited track to Mux (default: true)

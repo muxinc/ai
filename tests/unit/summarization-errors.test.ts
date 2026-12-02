@@ -73,7 +73,7 @@ beforeEach(() => {
     provider: "openai",
     modelId: "test-model",
   } as any);
-  vi.mocked(createLanguageModelFromConfig).mockResolvedValue({} as any);
+  vi.mocked(createLanguageModelFromConfig).mockResolvedValue({ provider: "openai.responses", modelId: "test-model" } as any);
   vi.mocked(fetchTranscriptForAsset).mockResolvedValue({
     track: { id: "text-track", language_code: "en", status: "ready", type: "text" },
     transcriptText: "The important part is that every output starts from the same evidence.",

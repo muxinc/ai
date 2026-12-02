@@ -83,6 +83,14 @@ describe("production repair through the real AI SDK provider", () => {
     expect(result.usage).toMatchObject({ inputTokens: 300, outputTokens: 30, totalTokens: 330, cachedInputTokens: 60, cacheWriteTokens: 90, reasoningTokens: 0 });
   });
 
+  it("keeps default reasoning for the brief and sends none for the draft", async () => {
+    await generateText("asset-test", { artifacts: [{ key: "post", channel: "x" }] });
+    expect(state.requests[0].text.format.name).toBe("editorial_brief");
+    expect(state.requests[0].reasoning).toBeUndefined();
+    expect(state.requests[1].text.format.name).toBe("generated_text");
+    expect(state.requests[1].reasoning).toEqual({ effort: "none" });
+  });
+
   it("retains provider usage and stops when the real adapter receives incomplete repair output", async () => {
     state.failure = "length";
     await expect(generateText("asset-test", { artifacts: [{ key: "post", channel: "x" }] })).rejects.toMatchObject({

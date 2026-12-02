@@ -43,6 +43,7 @@ import {
 import { createLanguageModelFromConfig, resolveLanguageModelConfig } from "../lib/providers.ts";
 import type { ModelIdByProvider, SupportedProvider } from "../lib/providers.ts";
 import { findGenerateTextLengthViolation } from "../lib/text-length.ts";
+import { getReasoningNoneProviderOptions } from "../lib/text-repair-capabilities.ts";
 import { repairText } from "../lib/text-repair-model.ts";
 import type { RepairResult } from "../lib/text-repair.ts";
 import { aggregateTokenUsage, getErrorTokenUsage, rethrowWithTokenUsage } from "../lib/token-usage.ts";
@@ -991,6 +992,7 @@ async function generateArtifactWithModel(args: {
       const response = await withContentPolicyAwareRetry(() => generateTextWithModel({
         model,
         maxRetries: 0,
+        providerOptions: getReasoningNoneProviderOptions(model),
         output: Output.object({
           name: "generated_text",
           description: "One finished artifact written from the editorial brief.",

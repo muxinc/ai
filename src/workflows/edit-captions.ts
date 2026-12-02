@@ -56,6 +56,8 @@ import {
   putObjectWithStorageAdapter,
   storageNotConfiguredError,
 } from "../lib/storage-adapter.ts";
+import { getReasoningNoneProviderOptions } from "../lib/text-repair-capabilities.ts";
+import type { ModelProviderOptions } from "../lib/text-repair-capabilities.ts";
 import { rethrowWithTokenUsage } from "../lib/token-usage.ts";
 import { signingCredentialsMissingError } from "../lib/url-signing.ts";
 import {
@@ -111,6 +113,12 @@ export interface EditCaptionsOptions<P extends SupportedProvider = SupportedProv
   model?: ModelIdByProvider[P];
   /** LLM-powered profanity censorship. */
   autoCensorProfanity?: AutoCensorProfanityOptions;
+  /**
+   * Provider options for the profanity detection call. When omitted, OpenAI
+   * models known to support it get `reasoningEffort: "none"`. Passing this
+   * replaces that default.
+   */
+  providerOptions?: ModelProviderOptions;
   /** Static find/replace pairs (no LLM needed). */
   replacements?: CaptionReplacement[];
   /** Replacements applied only to bracketed speaker labels at the start of cues. */
@@ -530,11 +538,13 @@ async function identifyProfanityWithAI({
   provider,
   modelId,
   credentials,
+  providerOptions,
 }: {
   plainText: string;
   provider: SupportedProvider;
   modelId: string;
   credentials?: WorkflowCredentialsInput;
+  providerOptions?: ModelProviderOptions;
 }): Promise<{ profanity: string[]; usage: TokenUsage; unexpectedKeys: string[] }> {
   "use step";
 
@@ -555,6 +565,7 @@ async function identifyProfanityWithAI({
   const response = await withContentPolicyAwareRetry(() => generateText({
     model,
     maxRetries: 0,
+    providerOptions: providerOptions ?? getReasoningNoneProviderOptions(model),
     output: Output.object({ schema: profanityDetectionSchema }),
     system: SYSTEM_PROMPT,
     messages: [
@@ -756,6 +767,7 @@ async function editCaptionsInternal<P extends SupportedProvider = SupportedProvi
     trackPassthrough: providedTrackPassthrough,
     storageAdapter,
     credentials,
+    providerOptions,
   } = options;
 
   // Validation
@@ -936,6 +948,7 @@ async function editCaptionsInternal<P extends SupportedProvider = SupportedProvi
         provider: modelConfig.provider,
         modelId: modelConfig.modelId,
         credentials,
+        providerOptions,
       });
     } catch (error) {
       wrapError(error, `Failed to detect profanity with ${modelConfig.provider}`, {

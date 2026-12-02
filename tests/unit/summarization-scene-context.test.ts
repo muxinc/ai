@@ -108,7 +108,7 @@ beforeEach(() => {
     provider: "openai",
     modelId: "test-model",
   } as any);
-  vi.mocked(createLanguageModelFromConfig).mockResolvedValue({} as any);
+  vi.mocked(createLanguageModelFromConfig).mockResolvedValue({ provider: "openai.responses", modelId: "test-model" } as any);
   vi.mocked(fetchTranscriptForAsset).mockResolvedValue({
     track: { id: "text-track", language_code: "en", status: "ready", type: "text" },
     transcriptText: "The important part is that every output starts from the same evidence.",
@@ -219,5 +219,35 @@ describe("summarization scene context", () => {
       },
     ]);
     expect(promptText(request)).not.toContain("<transcript");
+  });
+});
+
+describe("summarization reasoning provider options", () => {
+  beforeEach(() => {
+    vi.mocked(createLanguageModelFromConfig).mockResolvedValue({ provider: "openai.responses", modelId: "gpt-6-luna" } as any);
+  });
+
+  it.each([false, true])("skips reasoning on OpenAI models that support it (audio only: %s)", async (audioOnly) => {
+    vi.mocked(isAudioOnlyAsset).mockReturnValue(audioOnly);
+
+    await getSummaryAndTags("asset-123");
+
+    expect(vi.mocked(generateText).mock.calls[0][0].providerOptions).toEqual({ openai: { reasoningEffort: "none" } });
+  });
+
+  it("keeps provider defaults on models not known to support none", async () => {
+    vi.mocked(createLanguageModelFromConfig).mockResolvedValue({ provider: "openai.responses", modelId: "gpt-5-mini" } as any);
+
+    await getSummaryAndTags("asset-123");
+
+    expect(vi.mocked(generateText).mock.calls[0][0].providerOptions).toBeUndefined();
+  });
+
+  it("uses caller provider options in place of the default", async () => {
+    const providerOptions = { openai: { reasoningEffort: "medium" } };
+
+    await getSummaryAndTags("asset-123", { providerOptions });
+
+    expect(vi.mocked(generateText).mock.calls[0][0].providerOptions).toEqual(providerOptions);
   });
 });

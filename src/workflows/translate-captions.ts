@@ -57,7 +57,7 @@ import {
   putObjectWithStorageAdapter,
   storageNotConfiguredError,
 } from "../lib/storage-adapter.ts";
-import { supportsOpenAIReasoningNone } from "../lib/text-repair-capabilities.ts";
+import { getReasoningNoneProviderOptions } from "../lib/text-repair-capabilities.ts";
 import { aggregateTokenUsage, getErrorTokenUsage, rethrowWithTokenUsage } from "../lib/token-usage.ts";
 import { signingCredentialsMissingError } from "../lib/url-signing.ts";
 import { resolveMuxSigningContext } from "../lib/workflow-credentials.ts";
@@ -383,17 +383,6 @@ function buildNeverTranslateSection(terms: string[] | undefined): string {
     return "";
   }
   return `\n\n<never_translate>\n${terms.join("\n")}\n</never_translate>`;
-}
-
-/**
- * Default provider options for a translation call: skip reasoning where the
- * model allows it, since caption translation is a direct mapping that does not
- * benefit from it.
- */
-function getTranslationProviderOptions(
-  model: Awaited<ReturnType<typeof createLanguageModelFromConfig>>,
-): TranslationProviderOptions {
-  return supportsOpenAIReasoningNone(model) ? { openai: { reasoningEffort: "none" } } : undefined;
 }
 
 // Uses zod's default .strip(). Extras from the model are stripped silently;
@@ -815,7 +804,7 @@ async function translateVttWithAI({
   const response = await withContentPolicyAwareRetry(() => generateText({
     model,
     maxRetries: 0,
-    providerOptions: providerOptions ?? getTranslationProviderOptions(model),
+    providerOptions: providerOptions ?? getReasoningNoneProviderOptions(model),
     output: Output.object({ schema: translationSchema }),
     system: SYSTEM_PROMPT,
     messages: [
@@ -914,7 +903,7 @@ async function translateCueChunkWithAI({
   const response = await withContentPolicyAwareRetry(() => generateText({
     model,
     maxRetries: 0,
-    providerOptions: providerOptions ?? getTranslationProviderOptions(model),
+    providerOptions: providerOptions ?? getReasoningNoneProviderOptions(model),
     output: Output.object({ schema: cueTranslationSchema }),
     system: CUE_TRANSLATION_SYSTEM_PROMPT,
     messages: [
