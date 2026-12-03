@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.74.0](https://github.com/muxinc/ai/compare/v0.73.0...v0.74.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ask-questions:** with cleanTranscript (the default), transcriptText now has one "[12.5s] text" line per cue instead of untimed plain text.
+
+### Features
+
+* **ask-questions:** cite the timestamp of each answer's evidence ([#336](https://github.com/muxinc/ai/issues/336)) ([07141ce](https://github.com/muxinc/ai/commit/07141ce1d3195c0c24f63798309279e3d49f3d31))
+
 ## [0.73.0](https://github.com/muxinc/ai/compare/v0.72.1...v0.73.0) (2026-12-02)
 
 
