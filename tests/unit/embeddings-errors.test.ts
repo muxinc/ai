@@ -149,6 +149,25 @@ describe("generateEmbeddings classified errors", () => {
     expect(error.usage).toMatchObject({ inputTokens: 7 });
   });
 
+  it("counts a failed chunk's own usage once", async () => {
+    vi.mocked(embed)
+      .mockResolvedValueOnce({ embedding: [0.1, 0.2], usage: { tokens: 7 } } as any)
+      .mockRejectedValueOnce(Object.assign(openAIError(401, { type: "invalid_request_error", code: "invalid_api_key" }), { usage: { inputTokens: 5, totalTokens: 5 } }));
+    const chunkingStrategy = { type: "token", maxTokens: 8, overlap: 0 } as const;
+
+    const error = await generateEmbeddings("asset-123", { chunkingStrategy }).catch(e => e);
+
+    expect(error.usage).toMatchObject({ inputTokens: 12 });
+  });
+
+  it("classifies a chunk step that fails before the model call as internal", async () => {
+    vi.mocked(createEmbeddingModelFromConfig).mockRejectedValue(new TypeError("credentials provider broke"));
+
+    const error = await generateEmbeddings("asset-123").catch(e => e);
+
+    expect(error).toMatchObject({ type: "server_error", source: "internal", facts: modelFacts });
+  });
+
   it("keeps provider text and signed URLs out of facts", async () => {
     vi.mocked(embed).mockRejectedValue(openAIError(400, { type: "invalid_request_error" }));
 

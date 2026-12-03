@@ -3,7 +3,7 @@ import { embed } from "ai";
 import type { ModelCallContext } from "../lib/content-policy-error.ts";
 import { modelStepError, withContentPolicyAwareRetry } from "../lib/content-policy-error.ts";
 import { throwIfWorkflowControlFlow } from "../lib/error-guards.ts";
-import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "../lib/mux-ai-error.ts";
+import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError, wrapError } from "../lib/mux-ai-error.ts";
 import {
   getAssetDurationSecondsFromAsset,
   getPlaybackIdForAsset,
@@ -248,7 +248,6 @@ async function generateEmbeddingsInternal(
       ),
     );
 
-    // Usage from every settled call is recorded here, so it survives a failed batch.
     const failures: unknown[] = [];
     for (const outcome of batchOutcomes) {
       if (outcome.status === "fulfilled") {
@@ -257,10 +256,6 @@ async function generateEmbeddingsInternal(
         }
         chunkEmbeddings.push(outcome.value.chunk);
       } else {
-        const failureUsage = getErrorTokenUsage(outcome.reason);
-        if (failureUsage) {
-          collectedUsage.push(failureUsage);
-        }
         failures.push(outcome.reason);
       }
     }
@@ -269,7 +264,14 @@ async function generateEmbeddingsInternal(
       for (const failure of failures) {
         throwIfWorkflowControlFlow(failure);
       }
-      throw failures[0];
+      // The rethrown failure carries its own usage; the others' is recorded here.
+      for (const failure of failures.slice(1)) {
+        const usage = getErrorTokenUsage(failure);
+        if (usage) {
+          collectedUsage.push(usage);
+        }
+      }
+      wrapError(failures[0], `Failed to generate embeddings with ${provider}`, { call: "generate_embedding", provider, model: embeddingModel.modelId as string, assetId });
     }
   }
 
