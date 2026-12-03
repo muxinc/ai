@@ -203,6 +203,7 @@ const result = await askQuestions("your-mux-asset-id", [
 console.log(result.answers[0].answer); // "yes" or "no" by default
 console.log(result.answers[0].confidence); // 0.0-1.0 confidence score
 console.log(result.answers[0].reasoning); // AI's explanation
+console.log(result.answers[0].timestamp); // Seconds from the start of the asset to the supporting moment (omitted if none)
 ```
 
 ### Multiple Questions
@@ -253,8 +254,7 @@ const result = await askQuestions(assetId, questions, {
   provider: "openai", // "openai", "anthropic", "google", "baseten", or "openai-compatible" (default: "openai")
   model: "gpt-5-mini", // Override default model
   includeTranscript: true, // Include transcript (default: true)
-  cleanTranscript: true, // Remove timestamps/markup (default: true)
-  imageSubmissionMode: "url", // "url" or "base64" (default: "url")
+  cleanTranscript: true, // Convert the transcript from WebVTT to timestamped plain text (default: true)
   storyboardWidth: 640 // Storyboard resolution in pixels (default: 640)
 });
 ```

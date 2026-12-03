@@ -27,11 +27,18 @@ vi.mock("../../src/lib/image-download", () => ({
   downloadImageAsBase64: vi.fn(),
 }));
 
+vi.mock("../../src/lib/storyboard-labels", async importOriginal => ({
+  ...await importOriginal<typeof import("../../src/lib/storyboard-labels")>(),
+  labelStoryboardFrames: vi.fn(),
+}));
+
 vi.mock("../../src/primitives/storyboards", () => ({
+  getStoryboardFrames: vi.fn(),
   getStoryboardUrl: vi.fn(),
 }));
 
-vi.mock("../../src/primitives/transcripts", () => ({
+vi.mock("../../src/primitives/transcripts", async importOriginal => ({
+  ...await importOriginal<typeof import("../../src/primitives/transcripts")>(),
   fetchTranscriptForAsset: vi.fn(),
 }));
 
@@ -46,11 +53,12 @@ const {
 } = await import("../../src/lib/mux-assets");
 const { createLanguageModelFromConfig, resolveLanguageModelConfig } = await import("../../src/lib/providers");
 const { resolveMuxSigningContext } = await import("../../src/lib/workflow-credentials");
-const { getStoryboardUrl } = await import("../../src/primitives/storyboards");
+const { getStoryboardFrames, getStoryboardUrl } = await import("../../src/primitives/storyboards");
+const { labelStoryboardFrames } = await import("../../src/lib/storyboard-labels");
 const { fetchTranscriptForAsset } = await import("../../src/primitives/transcripts");
 const { askQuestions } = await import("../../src/workflows/ask-questions");
 
-const ANSWER = { question: "echo", answer: "yes", confidence: 0.9, reasoning: "Shown on screen.", skipped: false };
+const ANSWER = { question: "echo", answer: "yes", confidence: 0.9, reasoning: "Shown on screen.", skipped: false, timestamp: null };
 
 function mockModelAnswers(answers: unknown[]) {
   vi.mocked(generateText).mockResolvedValue({
@@ -80,6 +88,9 @@ beforeEach(() => {
     transcriptText: "A presenter holds up a pair of glasses.",
   } as any);
   vi.mocked(getStoryboardUrl).mockResolvedValue("https://image.example/storyboard.jpg");
+  vi.mocked(getStoryboardFrames).mockResolvedValue([{ startTime: 0, row: 0, column: 0, width: 100, height: 50 }]);
+  vi.mocked(downloadImageAsBase64).mockResolvedValue({ buffer: new Uint8Array([1]), contentType: "image/png" } as any);
+  vi.mocked(labelStoryboardFrames).mockResolvedValue(new Uint8Array([2]));
   mockModelAnswers([ANSWER]);
 });
 
@@ -119,6 +130,20 @@ describe("askQuestions classified errors", () => {
     });
   });
 
+  it("codes an audio-only transcript without cues as transcript_empty", async () => {
+    vi.mocked(isAudioOnlyAsset).mockReturnValue(true);
+    vi.mocked(fetchTranscriptForAsset).mockResolvedValue({
+      track: { id: "text-track", language_code: "en", status: "ready", type: "text" },
+      transcriptText: "WEBVTT\n",
+    } as any);
+
+    await expect(askQuestions("asset-123", QUESTION)).rejects.toMatchObject({
+      code: "transcript_empty",
+      facts: { assetId: "asset-123", trackId: "text-track" },
+    });
+    expect(generateText).not.toHaveBeenCalled();
+  });
+
   it("codes a signed asset without signing keys as signing_credentials_missing", async () => {
     vi.mocked(getPlaybackIdForAsset).mockResolvedValue({
       asset: { id: "asset-123", duration: 120, tracks: [] },
@@ -139,16 +164,13 @@ describe("askQuestions classified errors", () => {
     expect(generateText).not.toHaveBeenCalled();
   });
 
-  it("downloads the storyboard with classified errors in base64 mode", async () => {
-    vi.mocked(downloadImageAsBase64).mockResolvedValue({ base64Data: "data:image/jpeg;base64,AAAA" } as any);
-
-    await askQuestions("asset-123", QUESTION, { imageSubmissionMode: "base64" });
+  it("downloads the storyboard with classified errors", async () => {
+    await askQuestions("asset-123", QUESTION);
 
     expect(downloadImageAsBase64).toHaveBeenCalledWith("https://image.example/storyboard.jpg", undefined, { classifiedErrors: true, call: "fetch_storyboard" });
-    expect(vi.mocked(generateText).mock.calls[0][0].messages![0].content[1]).toEqual({ type: "image", image: "data:image/jpeg;base64,AAAA" });
   });
 
-  it("passes a classified storyboard download failure through without model facts", async () => {
+  it("passes a classified storyboard download failure through", async () => {
     const failure = new MuxAiError("Failed to download image from Mux (HTTP 404)", {
       type: "validation_error",
       source: "asset",
@@ -157,10 +179,10 @@ describe("askQuestions classified errors", () => {
     });
     vi.mocked(downloadImageAsBase64).mockRejectedValue(failure);
 
-    const error = await askQuestions("asset-123", QUESTION, { imageSubmissionMode: "base64" }).catch(e => e);
+    const error = await askQuestions("asset-123", QUESTION).catch(e => e);
 
     expect(error).toBe(failure);
-    expect(error.facts).toEqual({ call: "fetch_storyboard", status: 404 });
+    expect(error.facts).toMatchObject({ call: "fetch_storyboard", status: 404 });
     expect(generateText).not.toHaveBeenCalled();
   });
 

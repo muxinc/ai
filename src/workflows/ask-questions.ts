@@ -44,6 +44,7 @@ import {
 } from "../lib/prompt-fragments.ts";
 import { createLanguageModelFromConfig, resolveLanguageModelConfig } from "../lib/providers.ts";
 import type { ModelIdByProvider, SupportedProvider } from "../lib/providers.ts";
+import { labelStoryboardFrames, storyboardFrameLabel } from "../lib/storyboard-labels.ts";
 import { rethrowWithTokenUsage } from "../lib/token-usage.ts";
 import { signingCredentialsMissingError } from "../lib/url-signing.ts";
 import { resolveMuxSigningContext } from "../lib/workflow-credentials.ts";
@@ -52,8 +53,9 @@ import {
   resolveRenderableVideoScope,
   resolveWorkflowScope,
 } from "../lib/workflow-scope.ts";
-import { getStoryboardUrl } from "../primitives/storyboards.ts";
-import { fetchTranscriptForAsset } from "../primitives/transcripts.ts";
+import { getStoryboardFrames, getStoryboardUrl } from "../primitives/storyboards.ts";
+import type { StoryboardFrame } from "../primitives/storyboards.ts";
+import { fetchTranscriptForAsset, parseVTTCues } from "../primitives/transcripts.ts";
 import type { ImageSubmissionMode, ScopedMuxAIOptions, TokenUsage, WorkflowCredentialsInput } from "../types.ts";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -133,6 +135,11 @@ export interface QuestionAnswer {
   reasoning: string;
   /** Whether the question was skipped due to irrelevance to the asset content */
   skipped: boolean;
+  /**
+   * Seconds from the start of the asset to the supporting moment.
+   * Omitted unless a single moment supports the answer.
+   */
+  timestamp?: number;
 }
 
 /** Configuration options for askQuestions workflow. */
@@ -145,11 +152,11 @@ export interface AskQuestionsOptions extends ScopedMuxAIOptions {
   languageCode?: string;
   /** Fetch transcript alongside storyboard (defaults to true, required for audio-only assets). */
   includeTranscript?: boolean;
-  /** Strip timestamps/markup from transcripts (defaults to true). */
+  /** Convert the transcript from WebVTT to timestamped plain text (defaults to true). */
   cleanTranscript?: boolean;
-  /** How storyboard should be delivered to the provider (defaults to 'url'). */
+  /** @deprecated Ignored. askQuestions always downloads and labels the storyboard. */
   imageSubmissionMode?: ImageSubmissionMode;
-  /** Fine-tune storyboard downloads when imageSubmissionMode === 'base64'. */
+  /** Fine-tune storyboard downloads. */
   imageDownloadOptions?: ImageDownloadOptions;
   /** Storyboard width in pixels (defaults to 640). */
   storyboardWidth?: number;
@@ -185,7 +192,7 @@ export interface AskQuestionsResult {
   storyboardUrl?: string;
   /** Token usage from the AI provider (for efficiency/cost analysis). */
   usage?: TokenUsage;
-  /** Raw transcript text used for analysis (when includeTranscript is true). */
+  /** Transcript text used for analysis (when includeTranscript is true). */
   transcriptText?: string;
   /**
    * Aggregate report of output-side scrubbing performed during this call.
@@ -229,6 +236,7 @@ export const questionAnswerSchema = z.object({
   confidence: z.number(),
   reasoning: z.string().max(1000),
   skipped: z.boolean(),
+  timestamp: z.number().nullish(),
 });
 
 export type QuestionAnswerType = z.infer<typeof questionAnswerSchema>;
@@ -251,6 +259,8 @@ function createAskQuestionsSchema(answerSchema: z.ZodType<string>) {
     answers: z.array(
       questionAnswerSchema.extend({
         answer: answerSchema,
+        // OpenAI structured outputs require every property.
+        timestamp: z.number().nullable(),
       }),
     ),
   });
@@ -307,6 +317,20 @@ const SYSTEM_PROMPT = promptDedent`
     - Reasoning should cite specific visual or audio evidence
     - Be precise: cite specific frames, objects, actions, or transcript quotes
   </answer_guidelines>
+
+  <timestamp_guidance>
+    If the question can be answered by a particular frame or cue, set
+    timestamp to that frame's or cue's start time. Otherwise, set timestamp
+    to null.
+    - For visual evidence, find the number printed just below that frame and
+      use the time listed for it in <storyboard_frames>
+    - For spoken evidence, use the start time of the transcript line or cue that contains it
+    - Use only times given in the input; never estimate a time
+    - Set timestamp to null when the answer is about the video as a whole (its
+      topic, genre, setting or style), when the subject appears in many frames
+      or throughout the speech, when the queried subject is absent, when no
+      time is given for the evidence, or when the question is skipped
+  </timestamp_guidance>
 
   <relevance_filtering>
     IMPORTANT: Evaluate each question INDEPENDENTLY for relevance to the video
@@ -412,6 +436,16 @@ const AUDIO_ONLY_SYSTEM_PROMPT = promptDedent`
     - Reasoning should cite specific transcript evidence
     - Be precise: cite specific quotes or passages from transcript text
   </answer_guidelines>
+
+  <timestamp_guidance>
+    If the question can be answered by a particular cue, set timestamp to
+    that cue's start time. Otherwise, set timestamp to null.
+    - Use the start time of the transcript line or cue that contains the evidence
+    - Use only times given in the input; never estimate a time
+    - Set timestamp to null when the answer is about the recording as a whole
+      (its topic, genre or style), when the subject comes up throughout, when
+      the queried subject is absent, or when the question is skipped
+  </timestamp_guidance>
 
   <relevance_filtering>
     IMPORTANT: Evaluate each question INDEPENDENTLY for relevance to the audio
@@ -614,6 +648,14 @@ function renderFormatTag(
   }
 }
 
+// Goes before the user prompt when the storyboard is labeled.
+function renderStoryboardFramesSection(frames: StoryboardFrame[]): string {
+  return renderSection({
+    tag: "storyboard_frames",
+    content: frames.map((frame, idx) => `${storyboardFrameLabel(idx)}: ${frame.startTime}s`).join("\n"),
+  });
+}
+
 function buildUserPrompt({
   questions,
   transcriptText,
@@ -679,16 +721,6 @@ interface AnalysisResponse {
   unexpectedAnswerKeys: string[][];
 }
 
-async function fetchImageAsBase64(
-  imageUrl: string,
-  imageDownloadOptions?: ImageDownloadOptions,
-): Promise<string> {
-  "use step";
-
-  const downloadResult = await downloadImageAsBase64(imageUrl, imageDownloadOptions, { classifiedErrors: true, call: "fetch_storyboard" });
-  return downloadResult.base64Data;
-}
-
 interface AnalyzeQuestionsInput {
   provider: SupportedProvider;
   modelId: string;
@@ -696,7 +728,11 @@ interface AnalyzeQuestionsInput {
   systemPrompt: string;
   normalizedQuestions: NormalizedQuestion[];
   maxFreeFormAnswerLength: number;
-  imageDataUrl?: string;
+  storyboard?: {
+    url: string;
+    frames: StoryboardFrame[];
+    downloadOptions?: ImageDownloadOptions;
+  };
   credentials?: WorkflowCredentialsInput;
 }
 
@@ -737,11 +773,24 @@ async function analyzeQuestions({
   systemPrompt,
   normalizedQuestions,
   maxFreeFormAnswerLength,
-  imageDataUrl,
+  storyboard,
   credentials,
 }: AnalyzeQuestionsInput): Promise<AnalysisResponse> {
   "use step";
   const model = await createLanguageModelFromConfig(provider, modelId, credentials);
+  let image: { data: Uint8Array; mediaType: string } | undefined;
+  let prompt = userPrompt;
+  if (storyboard) {
+    const { url, frames, downloadOptions } = storyboard;
+    const { buffer, contentType } = await downloadImageAsBase64(url, downloadOptions, { classifiedErrors: true, call: "fetch_storyboard" });
+    try {
+      image = { data: await labelStoryboardFrames(buffer, frames), mediaType: "image/jpeg" };
+      prompt = `${renderStoryboardFramesSection(frames)}\n\n${userPrompt}`;
+    } catch (error) {
+      console.warn("[@mux/ai] Failed to label storyboard frames; answering without frame times:", error);
+      image = { data: buffer, mediaType: contentType };
+    }
+  }
 
   const responseSchema = buildResponseSchemaForQuestions(
     normalizedQuestions,
@@ -758,12 +807,12 @@ async function analyzeQuestions({
     messages: [
       {
         role: "user",
-        content: imageDataUrl ?
+        content: image ?
             [
-              { type: "text", text: userPrompt },
-              { type: "image", image: imageDataUrl },
+              { type: "text", text: prompt },
+              { type: "image", image: image.data, mediaType: image.mediaType },
             ] :
-          userPrompt,
+          prompt,
       },
     ],
   }), undefined, context).catch((error: unknown) => {
@@ -948,7 +997,6 @@ async function askQuestionsInternal(
     languageCode,
     includeTranscript = true,
     cleanTranscript = true,
-    imageSubmissionMode = "url",
     imageDownloadOptions,
     storyboardWidth = 640,
     credentials,
@@ -995,11 +1043,12 @@ async function askQuestionsInternal(
     throw signingCredentialsMissingError();
   }
 
+  // Fetched as WebVTT either way, so cue start times can anchor answer timestamps.
   const transcriptResult =
     includeTranscript ?
         await fetchTranscriptForAsset(assetData, playbackId, {
           languageCode,
-          cleanTranscript,
+          cleanTranscript: false,
           shouldSign: policy === "signed",
           credentials,
           required: isAudioOnly,
@@ -1007,7 +1056,18 @@ async function askQuestionsInternal(
           classifiedErrors: true,
         }) :
       undefined;
-  const transcriptText = transcriptResult?.transcriptText ?? "";
+  const transcriptVtt = transcriptResult?.transcriptText ?? "";
+  const transcriptText = cleanTranscript ?
+      parseVTTCues(transcriptVtt).map(cue => `[${cue.startTime}s] ${cue.text}`).join("\n") :
+    transcriptVtt;
+  if (isAudioOnly && !transcriptText) {
+    throw new MuxAiError("No usable content found in transcript.", {
+      code: MUX_AI_ERROR_CODES.TRANSCRIPT_EMPTY,
+      type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
+      source: MUX_AI_ERROR_SOURCES.ASSET,
+      facts: { assetId, ...(transcriptResult?.track?.id && { trackId: transcriptResult.track.id }) },
+    });
+  }
 
   // Build the user prompt with questions (each with their allowed answers or free-form format) and optional transcript
   const userPrompt = buildUserPrompt({
@@ -1020,20 +1080,14 @@ async function askQuestionsInternal(
   const systemPrompt = buildSystemPrompt(isAudioOnly, hasFreeForm, maxFreeFormAnswerLength);
 
   // Video analysis sends the storyboard; audio-only analysis uses the transcript only.
-  let imageUrl: string | undefined;
-  let imageDataUrl: string | undefined;
+  let storyboard: AnalyzeQuestionsInput["storyboard"];
   if (!isAudioOnly) {
     // Generate storyboard URL (signed if needed)
-    imageUrl = await getStoryboardUrl(
-      playbackId,
-      storyboardWidth,
-      policy === "signed",
-      credentials,
-      storyboardScope,
-    );
-    imageDataUrl = imageSubmissionMode === "base64" ?
-        await fetchImageAsBase64(imageUrl, imageDownloadOptions) :
-      imageUrl;
+    const [url, frames] = await Promise.all([
+      getStoryboardUrl(playbackId, storyboardWidth, policy === "signed", credentials, storyboardScope),
+      getStoryboardFrames(playbackId, storyboardWidth, policy === "signed", credentials, storyboardScope),
+    ]);
+    storyboard = { url, frames, downloadOptions: imageDownloadOptions };
   }
 
   const modelFacts: MuxAiErrorFacts = { call: "answer_questions", provider: modelConfig.provider, model: modelConfig.modelId, assetId };
@@ -1044,7 +1098,7 @@ async function askQuestionsInternal(
     systemPrompt,
     normalizedQuestions,
     maxFreeFormAnswerLength,
-    imageDataUrl,
+    storyboard,
     credentials,
   }).catch((error: unknown) => wrapError(error, `Failed to analyze ${isAudioOnly ? "audio" : "video"} questions with ${modelConfig.provider}`, modelFacts));
 
@@ -1153,6 +1207,16 @@ async function askQuestionsInternal(
 
     const suppressed = reasoningScrub.leaked || (answerScrub?.leaked ?? false);
 
+    // A transcript cue that overlaps the start of the scope can begin before it.
+    const timestamp = !isSkipped &&
+      raw.timestamp !== null &&
+      Number.isFinite(raw.timestamp) &&
+      raw.timestamp >= 0 &&
+      (effectiveScope?.endTime === undefined || raw.timestamp <= effectiveScope.endTime) &&
+      (assetDurationSeconds === undefined || raw.timestamp <= assetDurationSeconds) ?
+        Math.max(raw.timestamp, effectiveScope?.startTime ?? 0) :
+      undefined;
+
     return {
       // Use the trusted input verbatim rather than the model's echo.
       question: question.question,
@@ -1160,13 +1224,14 @@ async function askQuestionsInternal(
       reasoning: suppressed ? "Response suppressed by safety filter." : reasoningScrub.text,
       skipped: isSkipped,
       answer: finalAnswer,
+      ...(timestamp !== undefined && { timestamp }),
     };
   });
 
   return {
     assetId,
     answers,
-    storyboardUrl: imageUrl,
+    storyboardUrl: storyboard?.url,
     usage: {
       ...analysisResponse.usage,
       metadata: {
