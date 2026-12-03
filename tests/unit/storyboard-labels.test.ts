@@ -70,13 +70,6 @@ describe("labelStoryboardFrames", () => {
     await expect(labelStoryboardFrames(await storyboard(), frames.map(frame => ({ ...frame, height: 40 })))).rejects.toThrow("doesn't fit");
   });
 
-  it("leaves the process environment as it found it", async () => {
-    await labelStoryboardFrames(await storyboard(), frames);
-
-    // eslint-disable-next-line node/no-process-env
-    expect(process.env.FONTCONFIG_FILE).toBeUndefined();
-  });
-
   it("leaves the strip blank under a grid cell without a frame", async () => {
     const labeled = await decode(await labelStoryboardFrames(await storyboard(), frames));
 

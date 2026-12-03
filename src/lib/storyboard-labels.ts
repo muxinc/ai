@@ -1,15 +1,11 @@
 import { Buffer } from "node:buffer";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
 import type { StoryboardFrame } from "../primitives/storyboards.ts";
 
-import { LABEL_FONT_BASE64, LABEL_FONT_FAMILY } from "./storyboard-label-font.ts";
+import { LABEL_GLYPH_ADVANCE, LABEL_GLYPHS_BASE64 } from "./storyboard-label-glyphs.ts";
 
 const STRIP_HEIGHT = 22;
 const PADDING = 4;
-const FONT_SIZE = 13;
 const JPEG_QUALITY = 85;
 
 /** The label drawn on a frame: its 1-based position in reading order. */
@@ -17,43 +13,9 @@ export function storyboardFrameLabel(index: number): string {
   return `#${index + 1}`;
 }
 
-// Keeps the system's fonts available to other text rendering in the process.
-const FONTCONFIG = `<?xml version="1.0"?>
-<fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include></fontconfig>
-`;
-
-let fontDir: string | undefined;
-let fontconfigReady = false;
-
-// Serverless functions have no system fonts, so labels are drawn with a bundled one.
-function labelFontDir(): string {
-  if (!fontDir) {
-    fontDir = mkdtempSync(join(tmpdir(), "mux-ai-"));
-    writeFileSync(join(fontDir, "label-font.ttf"), Buffer.from(LABEL_FONT_BASE64, "base64"));
-    writeFileSync(join(fontDir, "fonts.conf"), FONTCONFIG);
-  }
-  return fontDir;
-}
-
-// Fontconfig reads FONTCONFIG_FILE once, at a process's first text render, and
-// prints an error to stderr when it finds no config file. The variable is set
-// only while that render runs.
-/* eslint-disable node/no-process-env */
-async function initFontconfig(configFile: string, render: () => Promise<unknown>): Promise<void> {
-  if (fontconfigReady)
-    return;
-  const unset = process.env.FONTCONFIG_FILE === undefined;
-  if (unset)
-    process.env.FONTCONFIG_FILE = configFile;
-  try {
-    await render();
-  } finally {
-    if (unset)
-      delete process.env.FONTCONFIG_FILE;
-  }
-  fontconfigReady = true;
-}
-/* eslint-enable node/no-process-env */
+const LABEL_GLYPHS = Object.fromEntries(
+  Object.entries(LABEL_GLYPHS_BASE64).map(([char, png]) => [char, Buffer.from(png, "base64")]),
+);
 
 /**
  * Adds a white strip below each row of the storyboard and writes each frame's
@@ -72,11 +34,6 @@ export async function labelStoryboardFrames(storyboard: Uint8Array, frames: Stor
     throw new Error(`Storyboard is ${info.width}x${info.height}, which doesn't fit its ${tileWidth}x${tileHeight} frame grid`);
   }
 
-  const dir = labelFontDir();
-  const renderLabel = (index: number) => sharp({
-    text: { text: storyboardFrameLabel(index), font: `${LABEL_FONT_FAMILY} ${FONT_SIZE}`, fontfile: join(dir, "label-font.ttf"), dpi: 72, rgba: true },
-  }).png().toBuffer();
-  await initFontconfig(join(dir, "fonts.conf"), () => renderLabel(0));
   // Raw pixels are stored row by row, so each row of tiles is a contiguous slice.
   const rowBytes = info.width * tileHeight * info.channels;
   const rowLayers = Array.from({ length: rows }, (_, row) => ({
@@ -85,11 +42,12 @@ export async function labelStoryboardFrames(storyboard: Uint8Array, frames: Stor
     left: 0,
     top: row * (tileHeight + STRIP_HEIGHT),
   }));
-  const labelLayers = await Promise.all(frames.map(async (frame, index) => ({
-    input: await renderLabel(index),
-    left: frame.column * tileWidth + PADDING,
-    top: frame.row * (tileHeight + STRIP_HEIGHT) + tileHeight + PADDING,
-  })));
+  const labelLayers = frames.flatMap((frame, index) =>
+    [...storyboardFrameLabel(index)].map((char, position) => ({
+      input: LABEL_GLYPHS[char],
+      left: frame.column * tileWidth + PADDING + position * LABEL_GLYPH_ADVANCE,
+      top: frame.row * (tileHeight + STRIP_HEIGHT) + tileHeight + PADDING,
+    })));
 
   const labeled = await sharp({ create: { width: info.width, height: rows * (tileHeight + STRIP_HEIGHT), channels: 3, background: "#ffffff" } })
     .composite([...rowLayers, ...labelLayers])
