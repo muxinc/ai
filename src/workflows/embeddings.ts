@@ -1,7 +1,9 @@
 import { embed } from "ai";
 
-import { withContentPolicyAwareRetry } from "../lib/content-policy-error.ts";
+import type { ModelCallContext } from "../lib/content-policy-error.ts";
+import { modelStepError, withContentPolicyAwareRetry } from "../lib/content-policy-error.ts";
 import { throwIfWorkflowControlFlow } from "../lib/error-guards.ts";
+import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "../lib/mux-ai-error.ts";
 import {
   getAssetDurationSecondsFromAsset,
   getPlaybackIdForAsset,
@@ -9,6 +11,7 @@ import {
 import type { EmbeddingModelIdByProvider, SupportedEmbeddingProvider } from "../lib/providers.ts";
 import { createEmbeddingModelFromConfig, resolveEmbeddingModelConfig } from "../lib/providers.ts";
 import { getErrorTokenUsage, rethrowWithTokenUsage } from "../lib/token-usage.ts";
+import { signingCredentialsMissingError } from "../lib/url-signing.ts";
 import { resolveMuxSigningContext } from "../lib/workflow-credentials.ts";
 import { hasWorkflowScopeBoundaries, resolveWorkflowScope } from "../lib/workflow-scope.ts";
 import { chunkText, chunkVTTCues } from "../primitives/text-chunking.ts";
@@ -83,6 +86,7 @@ function averageEmbeddings(embeddings: number[][]): number[] {
  * @param options.provider - AI provider for embedding generation
  * @param options.modelId - Provider-specific model identifier
  * @param options.credentials - Optional workflow credentials for API access
+ * @param options.assetId - The asset the chunk is from, for error facts
  * @returns Chunk embedding with metadata
  */
 async function generateSingleChunkEmbedding({
@@ -90,22 +94,26 @@ async function generateSingleChunkEmbedding({
   provider,
   modelId,
   credentials,
+  assetId,
 }: {
   chunk: TextChunk;
   provider: SupportedEmbeddingProvider;
   modelId: string;
   credentials?: WorkflowCredentialsInput;
+  assetId: string;
 }): Promise<{ chunk: ChunkEmbedding; usage?: TokenUsage }> {
   "use step";
 
-  const model = await createEmbeddingModelFromConfig(provider, modelId, credentials);
+  const model = await createEmbeddingModelFromConfig(provider, modelId, credentials, { classifiedErrors: true });
+  const context: ModelCallContext = { call: "generate_embedding", provider, model: modelId };
   const response = await withContentPolicyAwareRetry(() =>
     embed({
       model,
       maxRetries: 0,
       value: chunk.text,
-    }),
-  );
+    }), undefined, context).catch((error: unknown) => {
+    throw modelStepError(error, "Embedding model call failed", { ...context, assetId, chunkId: chunk.id });
+  });
 
   return {
     chunk: {
@@ -169,22 +177,27 @@ async function generateEmbeddingsInternal(
     scope,
   } = options;
 
-  const embeddingModel = resolveEmbeddingModelConfig({ ...options, provider, model });
+  const embeddingModel = resolveEmbeddingModelConfig({ ...options, provider, model }, { classifiedErrors: true });
+  if (chunkingStrategy.type !== "token" && chunkingStrategy.type !== "vtt") {
+    throw new MuxAiError("Unsupported chunking strategy.", {
+      code: MUX_AI_ERROR_CODES.INVALID_PARAMETER,
+      type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
+      source: MUX_AI_ERROR_SOURCES.REQUEST,
+      facts: { parameter: "chunkingStrategy.type", reason: "not_allowed", allowed: ["token", "vtt"], inputs: ["chunkingStrategy"] },
+    });
+  }
   // Fetch asset and playback ID
-  const { asset: assetData, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options.assetSnapshot);
+  const { asset: assetData, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options.assetSnapshot, { classifiedErrors: true });
   const assetDurationSeconds = getAssetDurationSecondsFromAsset(assetData);
   const effectiveScope = hasWorkflowScopeBoundaries(scope) ? scope : undefined;
   if (effectiveScope) {
-    resolveWorkflowScope(effectiveScope, assetDurationSeconds);
+    resolveWorkflowScope(effectiveScope, assetDurationSeconds, { classifiedErrors: true, assetId });
   }
 
   // Resolve signing context for signed playback IDs
   const signingContext = await resolveMuxSigningContext(credentials);
   if (policy === "signed" && !signingContext) {
-    throw new Error(
-      "Signed playback ID requires signing credentials. " +
-      "Set MUX_SIGNING_KEY and MUX_PRIVATE_KEY environment variables.",
-    );
+    throw signingCredentialsMissingError();
   }
 
   // Fetch transcript (raw VTT for VTT strategy, cleaned text otherwise)
@@ -196,6 +209,7 @@ async function generateEmbeddingsInternal(
     credentials,
     required: true,
     scope: effectiveScope,
+    classifiedErrors: true,
   });
 
   const transcriptText = transcriptResult.transcriptText;
@@ -209,61 +223,54 @@ async function generateEmbeddingsInternal(
       ) :
       chunkText(transcriptText, chunkingStrategy);
   if (chunks.length === 0) {
-    throw new Error("No chunks generated from transcript");
+    throw new MuxAiError("No chunks generated from transcript.", {
+      code: MUX_AI_ERROR_CODES.TRANSCRIPT_EMPTY,
+      type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
+      source: MUX_AI_ERROR_SOURCES.ASSET,
+      facts: { assetId, ...(transcriptResult.track?.id && { trackId: transcriptResult.track.id }) },
+    });
   }
 
   // Generate embeddings for all chunks (process in batches)
   const chunkEmbeddings: ChunkEmbedding[] = [];
-  try {
-    for (let i = 0; i < chunks.length; i += batchSize) {
-      const batch = chunks.slice(i, i + batchSize);
+  for (let i = 0; i < chunks.length; i += batchSize) {
+    const batch = chunks.slice(i, i + batchSize);
 
-      const batchOutcomes = await Promise.allSettled(
-        batch.map(chunk =>
-          generateSingleChunkEmbedding({
-            chunk,
-            provider: embeddingModel.provider,
-            modelId: embeddingModel.modelId as string,
-            credentials,
-          }),
-        ),
-      );
+    const batchOutcomes = await Promise.allSettled(
+      batch.map(chunk =>
+        generateSingleChunkEmbedding({
+          chunk,
+          provider: embeddingModel.provider,
+          modelId: embeddingModel.modelId as string,
+          credentials,
+          assetId,
+        }),
+      ),
+    );
 
-      // The catch below replaces the error with a message-only Error, so
-      // usage from every settled call must be recorded here to survive.
-      const failures: unknown[] = [];
-      for (const outcome of batchOutcomes) {
-        if (outcome.status === "fulfilled") {
-          if (outcome.value.usage) {
-            collectedUsage.push(outcome.value.usage);
-          }
-          chunkEmbeddings.push(outcome.value.chunk);
-        } else {
-          const failureUsage = getErrorTokenUsage(outcome.reason);
-          if (failureUsage) {
-            collectedUsage.push(failureUsage);
-          }
-          failures.push(outcome.reason);
+    // Usage from every settled call is recorded here, so it survives a failed batch.
+    const failures: unknown[] = [];
+    for (const outcome of batchOutcomes) {
+      if (outcome.status === "fulfilled") {
+        if (outcome.value.usage) {
+          collectedUsage.push(outcome.value.usage);
         }
-      }
-      if (failures.length > 0) {
-        // Workflow DevKit's control flow from any chunk's step wins over the other failures.
-        for (const failure of failures) {
-          throwIfWorkflowControlFlow(failure);
+        chunkEmbeddings.push(outcome.value.chunk);
+      } else {
+        const failureUsage = getErrorTokenUsage(outcome.reason);
+        if (failureUsage) {
+          collectedUsage.push(failureUsage);
         }
-        throw failures[0];
+        failures.push(outcome.reason);
       }
     }
-  } catch (error) {
-    // Never replace Workflow DevKit's control flow, which must reach the runtime.
-    throwIfWorkflowControlFlow(error);
-    throw new Error(
-      `Failed to generate embeddings with ${provider}: ${error instanceof Error ? error.message : "Unknown error"}`,
-    );
-  }
-
-  if (chunkEmbeddings.length === 0) {
-    throw new Error("No embeddings generated");
+    if (failures.length > 0) {
+      // Workflow DevKit's control flow from any chunk's step wins over the other failures.
+      for (const failure of failures) {
+        throwIfWorkflowControlFlow(failure);
+      }
+      throw failures[0];
+    }
   }
 
   // Calculate averaged embedding

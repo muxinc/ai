@@ -30,6 +30,7 @@ const CLASSIFIED_ERROR_MODULES = [
   "src/workflows/burned-in-captions.ts",
   "src/workflows/chapters.ts",
   "src/workflows/edit-captions.ts",
+  "src/workflows/embeddings.ts",
   "src/workflows/engagement-insights.ts",
   "src/workflows/generate-text.ts",
   "src/workflows/moderation.ts",
