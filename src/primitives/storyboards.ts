@@ -82,7 +82,7 @@ const StoryboardJsonSchema = z.object({
  * Lists the frames of the storyboard image that {@link getStoryboardUrl}
  * returns for the same scope, in reading order. Mux reports a scoped
  * storyboard's times from the start of the scope; they are returned here
- * from the start of the asset. Throws if the response body isn't valid
+ * from the start of the asset, to the millisecond. Throws if the response body isn't valid
  * storyboard JSON.
  */
 export async function getStoryboardFrames(
@@ -124,7 +124,7 @@ export async function getStoryboardFrames(
   const offset = scope?.startTime ?? 0;
   return tiles
     .map(tile => ({
-      startTime: offset + tile.start,
+      startTime: Math.round((offset + tile.start) * 1000) / 1000,
       row: Math.round(tile.y / tileHeight),
       column: Math.round(tile.x / tileWidth),
       width: tileWidth,

@@ -97,6 +97,14 @@ describe("getStoryboardFrames", () => {
     expect(frames.map(frame => frame.startTime)).toEqual([60, 62.5]);
   });
 
+  it("rounds frame times to the millisecond", async () => {
+    stubStoryboardJson({ tile_width: 100, tile_height: 50, tiles: [{ start: 12.2, x: 0, y: 0 }] });
+
+    const frames = await getStoryboardFrames(playbackId, undefined, false, undefined, { startTime: 0.1, endTime: 20 });
+
+    expect(frames[0].startTime).toBe(12.3);
+  });
+
   it("requests the image's custom width for frame positions", async () => {
     const fetchMock = stubStoryboardJson({ tile_width: 100, tile_height: 50, tiles: [{ start: 0, x: 0, y: 0 }] });
 
