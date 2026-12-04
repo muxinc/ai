@@ -54,7 +54,6 @@ import {
 import { createLanguageModelFromConfig, resolveLanguageModelConfig } from "../lib/providers.ts";
 import type { ModelIdByProvider, SupportedProvider } from "../lib/providers.ts";
 import { getReasoningNoneProviderOptions } from "../lib/text-repair-capabilities.ts";
-import type { ModelProviderOptions } from "../lib/text-repair-capabilities.ts";
 import { rethrowWithTokenUsage } from "../lib/token-usage.ts";
 import { signingCredentialsMissingError } from "../lib/url-signing.ts";
 import {
@@ -234,11 +233,6 @@ export interface SummarizationOptions extends ScopedMuxAIOptions {
    * Falls back to unconstrained (LLM decides) if no language metadata is available.
    */
   outputLanguageCode?: string;
-  /**
-   * Provider options for the model call. When omitted, OpenAI models known to
-   * support it get `reasoningEffort: "none"`. Passing this replaces that default.
-   */
-  providerOptions?: ModelProviderOptions;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -515,7 +509,6 @@ async function analyzeVideo(
   systemPrompt: string,
   descriptionLength: number,
   credentials?: WorkflowCredentialsInput,
-  providerOptions?: ModelProviderOptions,
 ): Promise<AnalysisResponse> {
   "use step";
   const model = await createLanguageModelFromConfig(provider, modelId, credentials);
@@ -525,7 +518,7 @@ async function analyzeVideo(
   const response = await withContentPolicyAwareRetry(() => generateText({
     model,
     maxRetries: 0,
-    providerOptions: providerOptions ?? getReasoningNoneProviderOptions(model),
+    providerOptions: getReasoningNoneProviderOptions(model),
     output: Output.object({
       name: "summary_metadata",
       description: "Structured summary with title, description, and keywords.",
@@ -580,7 +573,6 @@ async function analyzeAudioOnly(
   systemPrompt: string,
   descriptionLength: number,
   credentials?: WorkflowCredentialsInput,
-  providerOptions?: ModelProviderOptions,
 ): Promise<AnalysisResponse> {
   "use step";
   const model = await createLanguageModelFromConfig(provider, modelId, credentials);
@@ -590,7 +582,7 @@ async function analyzeAudioOnly(
   const response = await withContentPolicyAwareRetry(() => generateText({
     model,
     maxRetries: 0,
-    providerOptions: providerOptions ?? getReasoningNoneProviderOptions(model),
+    providerOptions: getReasoningNoneProviderOptions(model),
     output: Output.object({
       name: "summary_metadata",
       description: "Structured summary with title, description, and keywords.",
@@ -698,7 +690,6 @@ async function getSummaryAndTagsInternal(
     tagCount,
     outputLanguageCode,
     scope,
-    providerOptions,
   } = options ?? {};
 
   // Validate tone parameter
@@ -830,7 +821,6 @@ async function getSummaryAndTagsInternal(
         systemPrompt,
         effectiveDescriptionLength,
         workflowCredentials,
-        providerOptions,
       ) :
       analyzeVideo(
         imageInput,
@@ -840,7 +830,6 @@ async function getSummaryAndTagsInternal(
         systemPrompt,
         effectiveDescriptionLength,
         workflowCredentials,
-        providerOptions,
       )).catch((error: unknown) => wrapError(error, `Failed to analyze ${isAudioOnly ? "audio" : "video"} content with ${modelConfig.provider}`, modelFacts));
 
   collectedUsage.push(analysisResponse.usage);

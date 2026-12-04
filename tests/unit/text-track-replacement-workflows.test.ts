@@ -452,12 +452,4 @@ describe("editCaptions profanity detection provider options", () => {
 
     expect(vi.mocked(generateText).mock.calls[0][0].providerOptions).toEqual({ openai: { reasoningEffort: "none" } });
   });
-
-  it("uses caller provider options in place of the default", async () => {
-    const providerOptions = { openai: { reasoningEffort: "medium" } };
-
-    await editCaptions("asset-1", "track-en", { ...OPTIONS, providerOptions });
-
-    expect(vi.mocked(generateText).mock.calls[0][0].providerOptions).toEqual(providerOptions);
-  });
 });

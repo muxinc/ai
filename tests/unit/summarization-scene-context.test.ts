@@ -242,12 +242,4 @@ describe("summarization reasoning provider options", () => {
 
     expect(vi.mocked(generateText).mock.calls[0][0].providerOptions).toBeUndefined();
   });
-
-  it("uses caller provider options in place of the default", async () => {
-    const providerOptions = { openai: { reasoningEffort: "medium" } };
-
-    await getSummaryAndTags("asset-123", { providerOptions });
-
-    expect(vi.mocked(generateText).mock.calls[0][0].providerOptions).toEqual(providerOptions);
-  });
 });

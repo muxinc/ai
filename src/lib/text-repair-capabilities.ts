@@ -1,6 +1,6 @@
 import type { generateText, LanguageModel } from "ai";
 
-export type ModelProviderOptions = Parameters<typeof generateText>[0]["providerOptions"];
+type ModelProviderOptions = Parameters<typeof generateText>[0]["providerOptions"];
 
 // Explicit capabilities for models supported by this SDK. Unknown/custom models
 // keep provider defaults; selecting a new model never guesses that none is valid.
