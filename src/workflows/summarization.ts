@@ -53,6 +53,7 @@ import {
 } from "../lib/prompt-fragments.ts";
 import { createLanguageModelFromConfig, resolveLanguageModelConfig } from "../lib/providers.ts";
 import type { ModelIdByProvider, SupportedProvider } from "../lib/providers.ts";
+import { getReasoningNoneProviderOptions } from "../lib/text-repair-capabilities.ts";
 import { rethrowWithTokenUsage } from "../lib/token-usage.ts";
 import { signingCredentialsMissingError } from "../lib/url-signing.ts";
 import {
@@ -517,6 +518,7 @@ async function analyzeVideo(
   const response = await withContentPolicyAwareRetry(() => generateText({
     model,
     maxRetries: 0,
+    providerOptions: getReasoningNoneProviderOptions(model),
     output: Output.object({
       name: "summary_metadata",
       description: "Structured summary with title, description, and keywords.",
@@ -580,6 +582,7 @@ async function analyzeAudioOnly(
   const response = await withContentPolicyAwareRetry(() => generateText({
     model,
     maxRetries: 0,
+    providerOptions: getReasoningNoneProviderOptions(model),
     output: Output.object({
       name: "summary_metadata",
       description: "Structured summary with title, description, and keywords.",

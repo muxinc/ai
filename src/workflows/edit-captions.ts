@@ -56,6 +56,7 @@ import {
   putObjectWithStorageAdapter,
   storageNotConfiguredError,
 } from "../lib/storage-adapter.ts";
+import { getReasoningNoneProviderOptions } from "../lib/text-repair-capabilities.ts";
 import { rethrowWithTokenUsage } from "../lib/token-usage.ts";
 import { signingCredentialsMissingError } from "../lib/url-signing.ts";
 import {
@@ -555,6 +556,7 @@ async function identifyProfanityWithAI({
   const response = await withContentPolicyAwareRetry(() => generateText({
     model,
     maxRetries: 0,
+    providerOptions: getReasoningNoneProviderOptions(model),
     output: Output.object({ schema: profanityDetectionSchema }),
     system: SYSTEM_PROMPT,
     messages: [

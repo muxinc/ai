@@ -433,3 +433,23 @@ describe("editCaptions source track replacement", () => {
     expect(vi.mocked(createTextTrackOnMux)).not.toHaveBeenCalled();
   });
 });
+
+describe("editCaptions profanity detection provider options", () => {
+  const OPTIONS = { provider: "openai" as const, autoCensorProfanity: {}, uploadToMux: false, uploadToS3: false };
+
+  beforeEach(() => {
+    vi.mocked(createLanguageModelFromConfig).mockResolvedValue({ provider: "openai.responses", modelId: "gpt-6-luna" } as any);
+    vi.mocked(generateText).mockResolvedValue({
+      finishReason: "stop",
+      output: { profanity: [] },
+      text: JSON.stringify({ profanity: [] }),
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+    } as any);
+  });
+
+  it("skips reasoning on OpenAI models that support it", async () => {
+    await editCaptions("asset-1", "track-en", OPTIONS);
+
+    expect(vi.mocked(generateText).mock.calls[0][0].providerOptions).toEqual({ openai: { reasoningEffort: "none" } });
+  });
+});

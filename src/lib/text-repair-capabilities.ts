@@ -1,4 +1,6 @@
-import type { LanguageModel } from "ai";
+import type { generateText, LanguageModel } from "ai";
+
+type ModelProviderOptions = Parameters<typeof generateText>[0]["providerOptions"];
 
 // Explicit capabilities for models supported by this SDK. Unknown/custom models
 // keep provider defaults; selecting a new model never guesses that none is valid.
@@ -19,4 +21,13 @@ export function getTextRepairProviderOptions(model: LanguageModel) {
     return undefined;
   }
   return { openai: { reasoningEffort: "none", store: false } };
+}
+
+/**
+ * Default provider options for calls that do direct extraction or rewriting and
+ * gain nothing from reasoning: `reasoningEffort: "none"` on OpenAI models known
+ * to accept it, provider defaults everywhere else.
+ */
+export function getReasoningNoneProviderOptions(model: LanguageModel): ModelProviderOptions {
+  return supportsOpenAIReasoningNone(model) ? { openai: { reasoningEffort: "none" } } : undefined;
 }
