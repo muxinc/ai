@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.75.0](https://github.com/muxinc/ai/compare/v0.74.0...v0.75.0) (2026-12-04)
+
+
+### Features
+
+* **errors:** move generateEmbeddings onto the classified error model ([#365](https://github.com/muxinc/ai/issues/365)) ([d22ab9b](https://github.com/muxinc/ai/commit/d22ab9b2bf9447798bee7a3179a7874997d329b1))
+* **workflows:** turn reasoning off for summarize, profanity detection and the contextual-text draft ([#363](https://github.com/muxinc/ai/issues/363)) ([198761d](https://github.com/muxinc/ai/commit/198761d47fc0b849bee316ba67c06b034403e3b9))
+
 ## [0.74.0](https://github.com/muxinc/ai/compare/v0.73.0...v0.74.0) (2026-12-03)
 
 
