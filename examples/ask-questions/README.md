@@ -148,6 +148,7 @@ Each answer includes:
 - **reasoning**: Explanation citing specific visual or audio evidence
 - **question**: The original question
 - **skipped**: True when the question wasn't answerable from the asset content
+- **timestamp**: Seconds from the start of the asset to the moment that supports the answer. Omitted when the question is skipped or when no single moment supports the answer.
 
 ## Multiple Questions
 
