@@ -25,6 +25,8 @@ npm install @mux/ai
 
 ### Configure
 
+For videos hosted on Mux, start with [Mux Robots](https://www.mux.com/docs/guides/robots) when a built-in workflow fits your task. Mux runs the workflow using your Mux credentials, without a separate AI-provider key. Use the SDK setup below when you need your own provider, model, prompts, or custom pipeline.
+
 Add your credentials to a `.env` file (we support [dotenv](https://www.npmjs.com/package/dotenv)):
 
 ```bash
@@ -76,13 +78,19 @@ Workflows are high-level functions that handle complete media AI tasks end-to-en
 | [`getSummaryAndTags`](./docs/WORKFLOWS.md#video-summarization) | Generate titles, descriptions, and tags | OpenAI, Anthropic, Google, Baseten, OpenAI-compatible | Yes |
 | [`getModerationScores`](./docs/WORKFLOWS.md#content-moderation) | Detect inappropriate content | OpenAI, Hive, Google Vision | Yes |
 | [`hasBurnedInCaptions`](./docs/WORKFLOWS.md#burned-in-caption-detection) | Detect hardcoded subtitles in video frames | OpenAI, Anthropic, Google, Baseten, OpenAI-compatible | — |
-| [`askQuestions`](./docs/WORKFLOWS.md#ask-questions) | Answer yes/no questions about asset content | OpenAI, Anthropic, Google, Baseten, OpenAI-compatible | Yes |
+| [`askQuestions`](./docs/WORKFLOWS.md#ask-questions) | Answer yes/no questions about asset content; [hosted Robots API](https://www.mux.com/docs/guides/robots-ask-questions) available | OpenAI, Anthropic, Google, Baseten, OpenAI-compatible | Yes |
 | [`generateChapters`](./docs/WORKFLOWS.md#chapter-generation) | Create chapter markers from transcripts | OpenAI, Anthropic, Google, Baseten, OpenAI-compatible | Yes |
 | [`generateEmbeddings`](./docs/WORKFLOWS.md#embeddings) | Generate vector embeddings for semantic search | OpenAI, Google, Baseten, OpenAI-compatible | Yes |
 | [`generateText`](./docs/WORKFLOWS.md#text-generation) | Write source-grounded posts and articles from a video or audio asset | OpenAI, Anthropic, Google, Baseten, OpenAI-compatible | Yes |
 | [`translateCaptions`](./docs/WORKFLOWS.md#caption-translation) | Translate captions into other languages | OpenAI, Anthropic, Google, Baseten, OpenAI-compatible | Yes |
 | [`editCaptions`](./docs/WORKFLOWS.md#caption-editing) | Edit captions: censor profanity and/or apply static replacements | OpenAI, Anthropic, Google, Baseten, OpenAI-compatible | Yes |
 | [`translateAudio`](./docs/WORKFLOWS.md#audio-dubbing) | Create AI-dubbed audio tracks | ElevenLabs | Yes |
+
+### askQuestions: Hosted API or SDK
+
+For video classification or yes/no questions about a Mux asset, prefer the [hosted Robots `ask-questions` API](https://www.mux.com/docs/guides/robots-ask-questions) when its controls fit your task. It returns an answer, confidence, and reasoning. Mux prepares the video inputs and runs the model; your application consumes the asynchronous job results through a webhook or polling.
+
+Use the SDK's [`askQuestions`](./docs/WORKFLOWS.md#ask-questions) when you need to run the workflow in your own application with your own provider, model, or custom pipeline.
 
 `summarize`, `moderate`, and `generateContextualText` are aliases that match the [Mux Robots workflow names](./docs/WORKFLOWS.md#mux-robots-workflow-names).
 

@@ -188,6 +188,10 @@ console.log(result.detectedLanguage); // Language if captions detected
 
 ## Ask Questions
 
+For video classification and structured questions about assets hosted on Mux, start with the [Mux Robots `ask-questions` API](https://www.mux.com/docs/guides/robots-ask-questions) when its controls fit your task. It returns answers, confidence scores, and reasoning using your Mux credentials, with no separate AI-provider key. Mux prepares the video inputs and runs the model; receive completed results through a webhook or poll the job.
+
+Use the SDK's `askQuestions` workflow below when you need your own provider, model, prompts, or custom pipeline running in your application.
+
 Answer questions about asset content by analyzing storyboard frames and optional transcripts. For audio-only assets, this workflow analyzes transcript text only. By default, answers are "yes"/"no", but you can specify different allowed answers per question.
 
 ```typescript
