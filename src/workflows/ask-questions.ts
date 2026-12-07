@@ -142,11 +142,7 @@ export interface QuestionAnswer {
   timestamp?: number;
 }
 
-/**
- * Configuration options for the SDK's askQuestions workflow, run with your own AI provider.
- * Prefer the hosted Mux Robots API when its controls fit your task and you want Mux to run it.
- * @see https://www.mux.com/docs/guides/robots-ask-questions
- */
+/** Configuration options for askQuestions workflow. */
 export interface AskQuestionsOptions extends ScopedMuxAIOptions {
   /** AI provider to run (defaults to 'openai'). */
   provider?: SupportedProvider;
@@ -876,10 +872,6 @@ async function analyzeQuestions({
  * For audio-only assets, this workflow analyzes transcript content only.
  * Defaults to yes/no answers unless `answerOptions` are provided.
  *
- * Prefer the hosted Mux Robots ask-questions API when its controls fit your task.
- * It uses your Mux credentials without a separate AI-provider key. Use this SDK workflow
- * when you need your own provider, model, prompts, or custom pipeline.
- *
  * This workflow takes a list of questions and returns structured answers with confidence
  * scores and reasoning for each question. All questions are processed in a single LLM call for
  * efficiency.
@@ -888,7 +880,6 @@ async function analyzeQuestions({
  * @param questions - Array of questions to answer (each must have a 'question' field)
  * @param options - Configuration options for the workflow
  * @returns Structured answers with confidence scores and reasoning
- * @see https://www.mux.com/docs/guides/robots-ask-questions
  *
  * @example
  * ```typescript
