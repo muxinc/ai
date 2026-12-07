@@ -116,6 +116,16 @@ describe("rateLimitStepRetry", () => {
     expect(error.name).toBe("Error");
   });
 
+  it("with `step`, marks only when the running step is that function, never a caller running it inline", async () => {
+    vi.mocked(getStepMetadata).mockReturnValue({ attempt: 1, stepName: "step//@mux/ai//createTrack" } as ReturnType<typeof getStepMetadata>);
+    expect(RetryableError.is(await rateLimitStepRetry(classified(), MUX_VIDEO_RATE_LIMIT_POLICY, { step: "createTrack" }))).toBe(true);
+
+    vi.mocked(getStepMetadata).mockReturnValue({ attempt: 1, stepName: "step//./src/workflows/caller//writeCaptions" } as ReturnType<typeof getStepMetadata>);
+    const error = classified();
+    expect(await rateLimitStepRetry(error, MUX_VIDEO_RATE_LIMIT_POLICY, { step: "createTrack" })).toBeUndefined();
+    expect(error.name).toBe("Error");
+  });
+
   it("leaves other failures alone", async () => {
     vi.mocked(getStepMetadata).mockReturnValue({ attempt: 1 } as ReturnType<typeof getStepMetadata>);
     const serverError = muxVideoCallError("Failed to fetch the asset from Mux", "get_asset", muxError(503), { assetId: "asset-1" });

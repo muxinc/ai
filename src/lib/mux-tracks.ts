@@ -506,7 +506,7 @@ export async function createTextTrackOnMux(
   } catch (error) {
     // Classified here, while the raw error is in hand: past the step boundary only its message is left.
     const classified = muxVideoCallError("Failed to create the text track on Mux", "create_track", error, { assetId });
-    throw (await rateLimitStepRetry(classified, MUX_VIDEO_RATE_LIMIT_POLICY)) ?? classified;
+    throw (await rateLimitStepRetry(classified, MUX_VIDEO_RATE_LIMIT_POLICY, { step: "createTextTrackOnMux" })) ?? classified;
   }
 
   if (!trackResponse.id) {
@@ -598,7 +598,7 @@ export async function clearTrackConflicts(
     const classified = call === "get_asset" ?
         muxVideoCallError("Failed to fetch the asset from Mux", "get_asset", error, { assetId: input.assetId }) :
         muxVideoCallError(`Mux ${call} failed while writing the ${targetType(input.target)} track`, call, error, { assetId: input.assetId });
-    const retry = await rateLimitStepRetry(classified, MUX_VIDEO_RATE_LIMIT_POLICY);
+    const retry = await rateLimitStepRetry(classified, MUX_VIDEO_RATE_LIMIT_POLICY, { step: "clearTrackConflicts" });
     if (retry) {
       throw retry;
     }
@@ -685,6 +685,7 @@ export async function createTrack(input: CreateTrackWriteInput): Promise<CreateT
     const retry = await rateLimitStepRetry(
       failed.error ?? muxVideoCallError("Failed to create the track on Mux", "create_track", error, { assetId: input.assetId }),
       MUX_VIDEO_RATE_LIMIT_POLICY,
+      { step: "createTrack" },
     );
     if (retry) {
       throw retry;
@@ -703,7 +704,9 @@ createTrack.maxRetries = MUX_VIDEO_RATE_LIMIT_POLICY.maxRetries;
  * The only throw is a failure before anything has been deleted, which is safe to retry.
  * Once a track has been deleted every failure is returned as `create_failed` with the
  * `deleted` list so the caller can restore what was removed. A Mux 429 on any of these
- * calls is waited out by rerunning just the step that got it.
+ * calls is waited out by rerunning just the step that got it. Called from inside another
+ * step instead, both run inline and a 429 isn't waited out (that would rerun the caller's
+ * whole step and lose `deleted`): it's handled like any other failure.
  *
  * A duplicate-name rejection on create is retried once after re-planning against a fresh
  * asset, which covers a track appearing between the plan and the create.
