@@ -16,9 +16,10 @@ import type {
   WorkflowMuxClient,
 } from "../types.ts";
 
+import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
 import { providerNotConfiguredError } from "./provider-config-errors.ts";
 import type { SigningContext } from "./url-signing.ts";
-import { decryptFromWorkflow, isEncryptedPayload } from "./workflow-crypto.ts";
+import { decryptFromWorkflow, isEncryptedPayload, workflowSecretKeyInvalidError } from "./workflow-crypto.ts";
 
 /**
  * A function that returns workflow credentials, either synchronously or asynchronously.
@@ -70,8 +71,9 @@ async function shouldEnforceEncryptedCredentials(): Promise<boolean> {
 function getWorkflowSecretKeyFromEnv(): string {
   const key = env.MUX_AI_WORKFLOW_SECRET_KEY;
   if (!key) {
-    throw new Error(
+    throw workflowSecretKeyInvalidError(
       "Workflow secret key is required. Set MUX_AI_WORKFLOW_SECRET_KEY environment variable.",
+      { reason: "missing", setting: "MUX_AI_WORKFLOW_SECRET_KEY" },
     );
   }
   return key;
@@ -120,28 +122,39 @@ export async function resolveWorkflowCredentials(
   }
 
   // Handle encrypted payloads by decrypting them first.
+  // Decryption raises its own classified errors: an unreadable payload or an unusable key.
   if (isEncryptedPayload(credentials)) {
-    try {
-      const decrypted = await decryptFromWorkflow<WorkflowCredentials>(
-        credentials,
-        getWorkflowSecretKeyFromEnv(),
-      );
-      return { ...resolved, ...decrypted };
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : "Unknown error.";
-      throw new Error(`Failed to decrypt workflow credentials. ${detail}`);
-    }
+    const decrypted = await decryptFromWorkflow<WorkflowCredentials>(
+      credentials,
+      getWorkflowSecretKeyFromEnv(),
+    );
+    return { ...resolved, ...decrypted };
   }
 
   if (await shouldEnforceEncryptedCredentials()) {
-    throw new Error(
+    throw new MuxAiError(
       "Plaintext workflow credentials are not allowed when using Workflow Dev Kit." +
       " Pass encrypted credentials (encryptForWorkflow) or resolve secrets via environment variables.",
+      {
+        code: MUX_AI_ERROR_CODES.WORKFLOW_CREDENTIALS_UNENCRYPTED,
+        type: MUX_AI_ERROR_TYPES.SERVER_ERROR,
+        source: MUX_AI_ERROR_SOURCES.INTERNAL,
+      },
     );
   }
 
   // Plain credentials object - merge directly.
   return { ...resolved, ...credentials };
+}
+
+/** No usable Mux API credentials. The service running the SDK supplies them, so it's `internal`. Names only, never values. */
+function muxCredentialsMissingError(message: string, reason: "missing" | "incomplete", settings: string[]): MuxAiError {
+  return new MuxAiError(message, {
+    code: MUX_AI_ERROR_CODES.MUX_CREDENTIALS_MISSING,
+    type: MUX_AI_ERROR_TYPES.SERVER_ERROR,
+    source: MUX_AI_ERROR_SOURCES.INTERNAL,
+    facts: { reason, settings },
+  });
 }
 
 interface DirectMuxCredentials {
@@ -169,8 +182,10 @@ function resolveDirectMuxCredentials(record: Record<string, unknown> | undefined
   }
 
   if ((!tokenId || !tokenSecret) && !authorizationToken) {
-    throw new Error(
+    throw muxCredentialsMissingError(
       "Both muxTokenId and muxTokenSecret are required when passing direct Mux workflow credentials.",
+      "incomplete",
+      ["muxTokenId", "muxTokenSecret"],
     );
   }
 
@@ -229,8 +244,10 @@ export async function resolveMuxClient(
   const muxTokenSecret = env.MUX_TOKEN_SECRET;
 
   if (!muxTokenId || !muxTokenSecret) {
-    throw new Error(
+    throw muxCredentialsMissingError(
       "Mux credentials are required. Provide muxTokenId/muxTokenSecret via workflow credentials, or set MUX_TOKEN_ID and MUX_TOKEN_SECRET environment variables.",
+      muxTokenId || muxTokenSecret ? "incomplete" : "missing",
+      ["muxTokenId", "muxTokenSecret", "MUX_TOKEN_ID", "MUX_TOKEN_SECRET"],
     );
   }
 

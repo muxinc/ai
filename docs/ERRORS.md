@@ -134,7 +134,12 @@ A remote service reached over the network. Libraries running in-process are neve
 | `audio_unprocessable` | `validation_error` | `asset` | named by the site | yes | The provider can't process the asset's audio. The site names the dependency. Facts: `call`, `status`, `providerCode`, `reason` (`corrupt`, `unsupported_format`, `too_long`, `too_short`). |
 | `image_unprocessable` | `validation_error` | `asset` | named by the site | yes | The provider says it can't process an image taken from the asset (invalid or unreadable). The site names the dependency. Facts: `call`, `providerCode`. |
 | `signing_credentials_missing` | `server_error` | `internal` |  | no | Signed playback needs signing keys the service running the SDK didn't provide. |
-| `storage_not_configured` | `server_error` | `internal` |  | no | Storage is needed but the service running the SDK didn't configure it. |
+| `workflow_secret_key_invalid` | `server_error` | `internal` |  | no | The workflow secret key can't be used: missing, not base64, or not 32 bytes. Facts: `reason` (`missing`, `not_base64`, `empty`, `wrong_length`), `length` for `wrong_length`, and `setting` (`MUX_AI_WORKFLOW_SECRET_KEY`) when the SDK read it from the environment; never the key. |
+| `encrypted_payload_unreadable` | `server_error` | `internal` |  | no | An encrypted workflow payload (e.g. credentials from `encryptForWorkflow`) can't be read. Facts: `reason` (`malformed`, `unsupported_version`, `unsupported_algorithm`, `decrypt_failed` for a different key or a tampered payload, `not_json`), and for `malformed` the `field` (`iv`, `tag`, `ciphertext`) and `problem` (`missing`, `not_base64`, `empty`, `wrong_length`); never the payload. |
+| `workflow_credentials_unencrypted` | `server_error` | `internal` |  | no | Plaintext workflow credentials were passed where they must be encrypted: in a workflow runtime, or with a workflow secret key set. |
+| `mux_credentials_missing` | `server_error` | `internal` |  | no | No usable Mux API credentials: none in the workflow credentials or the environment, or a token ID without its secret (or the reverse). Facts: `reason` (`missing`, `incomplete`), `settings` (names only, never values). |
+| `custom_domain_invalid` | `server_error` | `internal` |  | no | The Mux playback domain the service running the SDK configured can't be used: not a bare hostname (or, for the older `MUX_IMAGE_URL_OVERRIDE` / `MUX_STREAM_URL_OVERRIDE`, not a bare origin). Facts: `setting` (`muxCustomDomain`, `MUX_CUSTOM_DOMAIN`, `MUX_IMAGE_URL_OVERRIDE`, `MUX_STREAM_URL_OVERRIDE`, or `customDomain` for a domain passed in directly); never its value. |
+| `storage_not_configured` | `server_error` | `internal` |  | no | Storage is needed but the service running the SDK didn't configure it, or configured an S3 endpoint the SDK won't use. Facts: `missing` (the settings not set; names only), or `reason` (`endpoint_invalid`, `endpoint_insecure`, `endpoint_not_allowed`) and `settings` (the settings to fix; names only, never values). |
 | `provider_not_configured` | `server_error` | `internal` |  | no | The model provider the request uses isn't configured by the service running the SDK: no API key, no default model, or no usable endpoint URL. Facts: `provider`, `reason` (`api_key_missing`, `model_missing`, `base_url_missing`, `base_url_unsupported`), `settings` (the environment variables and workflow credential fields that configure it; names only, never values). |
 | `model_unsupported` | `validation_error` | `request` |  | no | The requested model provider or model can't be used: the provider isn't one the SDK supports, or the model has been retired. Facts: `reason` (`provider_unsupported`, `model_retired`), `provider`, `model` for `model_retired`, `replacementModel` when there is one, and `inputs` (`provider` or `model`). |
 | `track_write_unclassified` | `server_error` | `internal` |  | no | A track write failed, but the opted-in result carried no classified error: a bug in the SDK's track-write path. Facts: `reason`, the raw failure's message. |
@@ -279,13 +284,9 @@ Helpers:
 
 Override `retryable` or `transient` only with a one-line comment saying why, and prefer a fact that explains it (a transient `status` makes a failure transient by rule).
 
-### Adding a module to the lint scope
+### The lint rule
 
-A lint rule bans plain `throw new Error` in the modules listed in `CLASSIFIED_ERROR_MODULES` (`eslint.config.mjs`). To add one:
-
-1. Replace each plain `throw new Error(...)` with a classified `MuxAiError`.
-2. Keep what end users see: where a plain error's message told them something they can act on, or carried a fact they could use, give the condition a public code whose wording carries the same information (see [When to make a code public](#when-to-make-a-code-public)).
-3. Add the module to `CLASSIFIED_ERROR_MODULES`.
+A lint rule bans plain `throw new Error` everywhere in `src/` (`eslint.config.mjs`). A throw that never reaches a caller as a failure, such as a check that runs once while a module loads, or a signal a retry loop catches and classifies when it gives up, takes an `// eslint-disable-next-line no-restricted-syntax -- <reason>` comment saying why.
 
 ### When to add a code
 

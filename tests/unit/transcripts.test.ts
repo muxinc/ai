@@ -1300,3 +1300,20 @@ describe("stripVttMetadataBlocks", () => {
     expect(stripVttMetadataBlocks("")).toBe("");
   });
 });
+
+describe("translated cue guards", () => {
+  it("rejects a translation count that doesn't match the cue blocks as the caller's invalid option", () => {
+    expect(() => buildVttFromTranslatedCueBlocks(["00:00.000 --> 00:01.000\nHello"], ["Hola", "extra"])).toThrow(expect.objectContaining({
+      code: "invalid_parameter",
+      source: "request",
+      facts: expect.objectContaining({ parameter: "translatedTexts", reason: "invalid_format", count: 2 }),
+    }));
+  });
+
+  it("rejects a cue block without a timing line as the caller's invalid option", () => {
+    expect(() => buildVttFromTranslatedCueBlocks(["NOTE not a cue"], ["Hola"])).toThrow(expect.objectContaining({
+      code: "invalid_parameter",
+      facts: expect.objectContaining({ parameter: "cueBlock", reason: "invalid_format" }),
+    }));
+  });
+});

@@ -221,6 +221,14 @@ describe("shots requests through the SDK", () => {
   it("surfaces other 400s from the SDK as errors", async () => {
     sdkFetch.mockResolvedValue(jsonResponse({ error: { type: "invalid_parameters", messages: ["Asset is not ready"] } }, 400));
 
-    await expect(waitForShotsForAsset("asset-1", { pollIntervalMs: 0, maxAttempts: 1 })).rejects.toBeInstanceOf(Mux.BadRequestError);
+    const error = await waitForShotsForAsset("asset-1", { pollIntervalMs: 0, maxAttempts: 1 }).catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({
+      code: "dependency_request_rejected",
+      dependency: "mux_video",
+      transient: false,
+      facts: { call: "request_shots", status: 400, assetId: "asset-1", muxErrorType: "invalid_parameters" },
+    });
+    expect((error as { cause?: unknown }).cause).toBeInstanceOf(Mux.BadRequestError);
   });
 });

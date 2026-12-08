@@ -1,3 +1,4 @@
+import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "../lib/mux-ai-error.ts";
 import type { ChunkingStrategy, TextChunk } from "../types.ts";
 
 import type { VTTCue } from "./transcripts.ts";
@@ -378,8 +379,13 @@ export function chunkText(text: string, strategy: ChunkingStrategy): TextChunk[]
       return chunkByTokens(text, strategy.maxTokens, strategy.overlap ?? 0);
     }
     default: {
-      const exhaustiveCheck: never = strategy as never;
-      throw new Error(`Unsupported chunking strategy: ${exhaustiveCheck}`);
+      // VTT chunking needs cues (`chunkVTTCues`); anything else isn't a strategy.
+      throw new MuxAiError("chunkText supports only token chunking.", {
+        code: MUX_AI_ERROR_CODES.INVALID_PARAMETER,
+        type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
+        source: MUX_AI_ERROR_SOURCES.REQUEST,
+        facts: { parameter: "strategy.type", reason: "not_allowed", allowed: ["token"], inputs: ["strategy"] },
+      });
     }
   }
 }

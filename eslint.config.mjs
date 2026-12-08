@@ -12,33 +12,6 @@ const SRC_RESTRICTED_SYNTAX = [{
   message: "Relative re-exports inside src/ must include the .ts extension.",
 }];
 
-const CLASSIFIED_ERROR_MODULES = [
-  "src/lib/dependency-error.ts",
-  "src/lib/elevenlabs-errors.ts",
-  "src/lib/google-errors.ts",
-  "src/lib/google-vision-errors.ts",
-  "src/lib/hive-errors.ts",
-  "src/lib/mux-ai-error.ts",
-  "src/lib/mux-video-errors.ts",
-  "src/lib/openai-errors.ts",
-  "src/lib/provider-config-errors.ts",
-  "src/lib/providers.ts",
-  "src/lib/public-error.ts",
-  "src/lib/storage-errors.ts",
-  "src/lib/url-signing.ts",
-  "src/workflows/ask-questions.ts",
-  "src/workflows/burned-in-captions.ts",
-  "src/workflows/chapters.ts",
-  "src/workflows/edit-captions.ts",
-  "src/workflows/embeddings.ts",
-  "src/workflows/engagement-insights.ts",
-  "src/workflows/generate-text.ts",
-  "src/workflows/moderation.ts",
-  "src/workflows/summarization.ts",
-  "src/workflows/translate-audio.ts",
-  "src/workflows/translate-captions.ts",
-];
-
 const CLASSIFIED_ERROR_SYNTAX = [{
   selector: "ThrowStatement > :matches(NewExpression, CallExpression)[callee.name='Error']",
   message: "Throw a classified MuxAiError (or internalError()/assertNever() for this code's own failures) so the failure keeps its source across step boundaries.",
@@ -95,13 +68,7 @@ export default antfu({
         message: "Use relative imports inside src/. The @mux/ai/* aliases break when the workflow runtime externalizes helpers — they're loaded as source by Node's ESM resolver, which doesn't honour tsconfig paths.",
       }],
     }],
-    "no-restricted-syntax": ["error", ...SRC_RESTRICTED_SYNTAX],
-  },
-}, {
-  // Modules held to the classified error model (docs/ERRORS.md): no plain `throw new Error`.
-  // Add a module once its plain errors are classified.
-  files: CLASSIFIED_ERROR_MODULES,
-  rules: {
+    // The classified error model (docs/ERRORS.md) holds for all of src/: no plain `throw new Error`.
     "no-restricted-syntax": ["error", ...SRC_RESTRICTED_SYNTAX, ...CLASSIFIED_ERROR_SYNTAX],
   },
 }, {

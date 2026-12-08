@@ -1,5 +1,7 @@
 import { getMuxClientFromEnv } from "../lib/client-factory.ts";
-import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "../lib/mux-ai-error.ts";
+import { dependencyError, dependencyErrorFrom, requestIdOf } from "../lib/dependency-error.ts";
+import { errorDetailFact, MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "../lib/mux-ai-error.ts";
+import { muxVideoCallError } from "../lib/mux-video-errors.ts";
 import type { WorkflowCredentialsInput } from "../types.ts";
 
 import type { AssetShots } from "@mux/ts/resources/video/assets";
@@ -108,27 +110,56 @@ function mapManifestShots(
   return mapped;
 }
 
+/**
+ * Mux answered a shots call, but with something the SDK can't use. Not step-retried, as the
+ * plain errors before it weren't. Never the manifest URL, which may be signed.
+ */
+function shotsResponseError(message: string, call: string, facts: Record<string, string>): MuxAiError {
+  return new MuxAiError(message, {
+    code: MUX_AI_ERROR_CODES.DEPENDENCY_RESPONSE_FAILED,
+    type: MUX_AI_ERROR_TYPES.PROCESSING_ERROR,
+    source: MUX_AI_ERROR_SOURCES.UPSTREAM,
+    dependency: MUX_AI_ERROR_DEPENDENCIES.MUX_VIDEO,
+    facts: { call, ...facts },
+  });
+}
+
+/** Fetches the shots manifest Mux links to. Its URL may be signed, so it stays out of messages and facts. */
 async function fetchShotsFromManifest(
   shotsManifestUrl: string,
 ): Promise<Shot[]> {
-  const response = await fetch(shotsManifestUrl);
-
-  if (!response.ok) {
-    throw new Error(
-      `Failed to fetch shots manifest: ${response.status} ${response.statusText}`,
-    );
+  const call = "fetch_shots_manifest";
+  let response: Response;
+  try {
+    response = await fetch(shotsManifestUrl);
+  } catch (error) {
+    throw dependencyErrorFrom(error, "Failed to fetch the shots manifest from Mux", { dependency: MUX_AI_ERROR_DEPENDENCIES.MUX_VIDEO, call });
   }
 
-  const manifest = await response.json() as ShotsManifestResponse;
+  if (!response.ok) {
+    throw dependencyError(`Failed to fetch the shots manifest from Mux (HTTP ${response.status})`, {
+      dependency: MUX_AI_ERROR_DEPENDENCIES.MUX_VIDEO,
+      call,
+      status: response.status,
+      requestId: requestIdOf(response.headers),
+    });
+  }
 
-  if (!Array.isArray(manifest.shots)) {
-    throw new TypeError("Invalid shots manifest response: missing shots array");
+  let manifest: ShotsManifestResponse;
+  try {
+    manifest = await response.json() as ShotsManifestResponse;
+  } catch {
+    throw shotsResponseError("Mux's shots manifest isn't valid JSON.", call, { reason: "manifest_invalid" });
+  }
+
+  if (!Array.isArray(manifest?.shots)) {
+    throw shotsResponseError("Mux's shots manifest has no shots array.", call, { reason: "manifest_invalid" });
   }
 
   return mapManifestShots(manifest.shots);
 }
 
-async function transformShotsResponse(data: AssetShots): Promise<ShotsResult> {
+async function transformShotsResponse(data: AssetShots, call: string): Promise<ShotsResult> {
   switch (data.status) {
     case "pending":
     case "skipped":
@@ -148,7 +179,7 @@ async function transformShotsResponse(data: AssetShots): Promise<ShotsResult> {
       };
     case "completed":
       if (!data.shots_manifest_url) {
-        throw new Error("Completed shots response is missing shots_manifest_url");
+        throw shotsResponseError("Completed shots response is missing shots_manifest_url", call, { reason: "manifest_url_missing" });
       }
       return {
         status: "completed",
@@ -156,7 +187,7 @@ async function transformShotsResponse(data: AssetShots): Promise<ShotsResult> {
         shots: await fetchShotsFromManifest(data.shots_manifest_url),
       };
     default:
-      throw new Error(`Unsupported shots status '${data.status}'`);
+      throw shotsResponseError(`Unsupported shots status '${data.status}'`, call, { reason: "unsupported_status", shotsStatus: errorDetailFact(String(data.status), 50) });
   }
 }
 
@@ -191,12 +222,19 @@ export async function requestShotsForAsset(
   const { credentials } = options;
   const muxClient = await getMuxClientFromEnv(credentials);
   const mux = await muxClient.createClient();
-  const data = await mux.video.assets.generateShots(assetId, {});
-  const result = await transformShotsResponse(data);
+  let data: AssetShots;
+  try {
+    data = await mux.video.assets.generateShots(assetId, {});
+  } catch (error) {
+    throw muxVideoCallError("Failed to request shots from Mux", "request_shots", error, { assetId });
+  }
+  const result = await transformShotsResponse(data, "request_shots");
 
   if (result.status !== "pending") {
-    throw new Error(
+    throw shotsResponseError(
       `Expected pending status after requesting shots for asset '${assetId}', received '${result.status}'`,
+      "request_shots",
+      { reason: "unexpected_status", shotsStatus: result.status, assetId },
     );
   }
 
@@ -218,9 +256,14 @@ export async function getShotsForAsset(
   const { credentials } = options;
   const muxClient = await getMuxClientFromEnv(credentials);
   const mux = await muxClient.createClient();
-  const data = await mux.video.assets.retrieveShots(assetId);
+  let data: AssetShots;
+  try {
+    data = await mux.video.assets.retrieveShots(assetId);
+  } catch (error) {
+    throw muxVideoCallError("Failed to fetch shots from Mux", "get_shots", error, { assetId });
+  }
 
-  return await transformShotsResponse(data);
+  return await transformShotsResponse(data, "get_shots");
 }
 
 /**
@@ -246,7 +289,8 @@ export async function waitForShotsForAsset(
     try {
       await requestShotsForAsset(assetId, { credentials });
     } catch (error) {
-      if (!isShotsAlreadyRequestedError(error)) {
+      // Mux's 400 for shots already requested is in the classified error's cause.
+      if (!isShotsAlreadyRequestedError((error as { cause?: unknown }).cause ?? error)) {
         throw error;
       }
     }

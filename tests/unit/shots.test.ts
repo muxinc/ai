@@ -52,6 +52,11 @@ const mockCreateClient = vi.fn(() => ({
 
 const { getMuxClientFromEnv } = await import("../../src/lib/client-factory");
 
+/** Mux answered, but with something unusable: not step-retried, as the plain errors before weren't. */
+function unusableResponse(call: string, facts: Record<string, unknown>) {
+  return { code: "dependency_response_failed", type: "processing_error", source: "upstream", dependency: "mux_video", transient: false, facts: { call, ...facts } };
+}
+
 beforeEach(() => {
   vi.resetAllMocks();
   mockCreateClient.mockImplementation(() => ({
@@ -206,16 +211,84 @@ describe("getShotsForAsset", () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  it("throws a clear error for statuses this library does not handle", async () => {
+  it("codes a status this library does not handle as an unusable Mux response", async () => {
     mockRetrieveShots.mockResolvedValue({ status: "unexpected", created_at: "1773108428" });
-    await expect(getShotsForAsset("test-asset-123")).rejects.toThrow("Unsupported shots status 'unexpected'");
+    await expect(getShotsForAsset("test-asset-123")).rejects.toMatchObject(unusableResponse("get_shots", { reason: "unsupported_status", shotsStatus: "unexpected" }));
   });
 
-  it("throws when a completed response has no manifest URL", async () => {
+  it("codes a completed response without a manifest URL as an unusable Mux response", async () => {
     mockRetrieveShots.mockResolvedValue({ status: "completed", created_at: "1773108428" });
 
-    await expect(getShotsForAsset("test-asset-123")).rejects.toThrow("missing shots_manifest_url");
+    await expect(getShotsForAsset("test-asset-123")).rejects.toMatchObject(unusableResponse("get_shots", { reason: "manifest_url_missing" }));
     expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("classifies a failed shots fetch with the Mux Video API rules", async () => {
+    mockRetrieveShots.mockRejectedValue(Object.assign(new Error("Service Unavailable"), { status: 503 }));
+
+    await expect(getShotsForAsset("test-asset-123")).rejects.toMatchObject({
+      code: "dependency_server_error",
+      dependency: "mux_video",
+      transient: true,
+      facts: { call: "get_shots", status: 503, assetId: "test-asset-123" },
+    });
+  });
+
+  it.each([
+    [503, "dependency_server_error", true],
+    [404, "dependency_not_found", false],
+  ])("classifies a manifest fetch answered %i by its status", async (status, code, transient) => {
+    mockRetrieveShots.mockResolvedValue(MOCK_COMPLETED_RESPONSE);
+    mockFetch.mockResolvedValue(new Response("nope", { status }));
+
+    const error = await getShotsForAsset("test-asset-123").catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({ code, dependency: "mux_video", transient, facts: { call: "fetch_shots_manifest", status } });
+    // The manifest URL is signed: it stays out of facts.
+    expect(JSON.stringify((error as { facts: unknown }).facts)).not.toContain("signature");
+  });
+
+  it("retries a manifest fetch that got no response", async () => {
+    mockRetrieveShots.mockResolvedValue(MOCK_COMPLETED_RESPONSE);
+    mockFetch.mockRejectedValue(new TypeError("fetch failed"));
+
+    await expect(getShotsForAsset("test-asset-123")).rejects.toMatchObject({
+      code: "dependency_no_response",
+      dependency: "mux_video",
+      transient: true,
+      facts: { call: "fetch_shots_manifest" },
+    });
+  });
+
+  it.each([
+    ["isn't JSON", "not json"],
+    ["has no shots array", JSON.stringify({ shots: "nope" })],
+  ])("codes a manifest that %s as an unusable Mux response", async (_label, body) => {
+    mockRetrieveShots.mockResolvedValue(MOCK_COMPLETED_RESPONSE);
+    mockFetch.mockResolvedValue(new Response(body, { status: 200 }));
+
+    await expect(getShotsForAsset("test-asset-123")).rejects.toMatchObject(unusableResponse("fetch_shots_manifest", { reason: "manifest_invalid" }));
+  });
+});
+
+describe("requestShotsForAsset failures", () => {
+  it("codes a request that doesn't leave shots pending as an unusable Mux response", async () => {
+    mockGenerateShots.mockResolvedValue({ status: "deleted", created_at: "1773108428" });
+
+    await expect(requestShotsForAsset("test-asset-123")).rejects.toMatchObject(
+      unusableResponse("request_shots", { reason: "unexpected_status", shotsStatus: "deleted", assetId: "test-asset-123" }),
+    );
+  });
+
+  it("classifies a failed request with the Mux Video API rules", async () => {
+    mockGenerateShots.mockRejectedValue(Object.assign(new Error("Unauthorized"), { status: 401 }));
+
+    await expect(requestShotsForAsset("test-asset-123")).rejects.toMatchObject({
+      code: "account_credentials_rejected",
+      dependency: "mux_video",
+      transient: false,
+      facts: { call: "request_shots", status: 401, assetId: "test-asset-123" },
+    });
   });
 });
 
@@ -325,9 +398,10 @@ describe("waitForShotsForAsset", () => {
       pollIntervalMs: 100,
       maxAttempts: 3,
     });
-    const expectation = expect(promise).rejects.toThrow(
-      "Timed out waiting for shots for asset test-asset-123. Last status: pending.",
-    );
+    const expectation = expect(promise).rejects.toMatchObject({
+      code: "shots_generation_timeout",
+      facts: { assetId: "test-asset-123", attempts: 3, lastStatus: "pending" },
+    });
 
     await vi.runAllTimersAsync();
     await expectation;
@@ -343,9 +417,7 @@ describe("waitForShotsForAsset", () => {
       pollIntervalMs: 100,
       maxAttempts: 3,
     });
-    const expectation = expect(promise).rejects.toThrow(
-      "Shot generation failed for asset test-asset-123.",
-    );
+    const expectation = expect(promise).rejects.toMatchObject({ code: "shots_generation_failed", facts: { assetId: "test-asset-123" } });
 
     await vi.runAllTimersAsync();
     await expectation;

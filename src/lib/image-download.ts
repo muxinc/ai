@@ -49,17 +49,6 @@ export interface ImageDownloadResult {
   attempts: number;
 }
 
-export interface AnthropicFileUploadResult {
-  /** Anthropic Files API file ID */
-  fileId: string;
-  /** Original image URL */
-  url: string;
-  /** Content type of the uploaded image */
-  contentType: string;
-  /** Size of the uploaded image in bytes */
-  sizeBytes: number;
-}
-
 /**
  * How a failed download is classified. Every caller downloads a Mux image (a storyboard
  * or thumbnail), so failures are Mux Video's, named by `call`.
@@ -125,6 +114,7 @@ export async function downloadImageAsBase64(
           if (response.status >= 400 && response.status < 500 && response.status !== 429) {
             throw new AbortError(`HTTP ${response.status}: ${response.statusText}`);
           }
+          // eslint-disable-next-line no-restricted-syntax -- A retry signal inside pRetry, classified by imageDownloadError().
           throw new Error(`HTTP ${response.status}: ${response.statusText}`);
         }
 
@@ -163,14 +153,11 @@ export async function downloadImageAsBase64(
 
         // For network errors, timeout errors, etc., wrap in retryable error
         failure ??= { kind: "no_response", timedOut: error instanceof Error && error.name === "AbortError" };
-        if (error instanceof Error) {
-          if (error.name === "AbortError") {
-            throw new Error(`Request timeout after ${opts.timeout}ms`);
-          }
-          throw new Error(`Download failed: ${error.message}`);
-        }
-
-        throw new Error("Unknown download error");
+        const message = !(error instanceof Error) ?
+          "Unknown download error" :
+          error.name === "AbortError" ? `Request timeout after ${opts.timeout}ms` : `Download failed: ${error.message}`;
+        // eslint-disable-next-line no-restricted-syntax -- A retry signal inside pRetry, classified by imageDownloadError().
+        throw new Error(message);
       }
     },
     {
@@ -248,61 +235,4 @@ export async function downloadImagesAsBase64(
   }
 
   return results;
-}
-
-/**
- * Uploads an image to Anthropic Files API for use in messages
- *
- * @param url - The image URL to download and upload
- * @param anthropicApiKey - Anthropic API key
- * @param options - Download configuration options
- * @returns Promise resolving to AnthropicFileUploadResult with file ID and metadata
- * @throws Error if download or upload fails
- */
-export async function uploadImageToAnthropicFiles(
-  url: string,
-  anthropicApiKey: string,
-  options: ImageDownloadOptions = {},
-): Promise<AnthropicFileUploadResult> {
-  "use step";
-  // First download the image
-  const downloadResult = await downloadImageAsBase64(url, options);
-
-  // Create form data for Files API upload
-  const formData = new FormData();
-
-  // Create a Blob from the buffer for form data
-  const imageBlob = new Blob([downloadResult.buffer], {
-    type: downloadResult.contentType,
-  });
-
-  // Get file extension from content type
-  const extension = downloadResult.contentType.split("/")[1] || "png";
-  formData.append("file", imageBlob, `image.${extension}`);
-
-  // Upload to Anthropic Files API
-  const response = await fetch("https://api.anthropic.com/v1/files", {
-    method: "POST",
-    headers: {
-      "x-api-key": anthropicApiKey,
-      "anthropic-version": "2023-06-01",
-      "anthropic-beta": "files-api-2025-04-14",
-      // Don't set Content-Type header - let fetch set it with boundary for multipart
-    },
-    body: formData,
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Anthropic Files API error: ${response.status} ${response.statusText} - ${errorText}`);
-  }
-
-  const fileResult = await response.json() as { id: string };
-
-  return {
-    fileId: fileResult.id,
-    url: downloadResult.url,
-    contentType: downloadResult.contentType,
-    sizeBytes: downloadResult.sizeBytes,
-  };
 }

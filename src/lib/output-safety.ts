@@ -272,6 +272,7 @@ const NORMALISED_SYSTEM_PROMPT_CANARY = normalizeUntrustedUnicode(SYSTEM_PROMPT_
 // for alerting. Fail loudly at module init if normalisation strips the
 // canary below usability.
 if (NORMALISED_SYSTEM_PROMPT_CANARY.length < 16) {
+  // eslint-disable-next-line no-restricted-syntax -- Thrown once while the module loads, never inside a workflow, and mux-ai-error.ts imports this module.
   throw new Error(
     "MUX_AI_PROMPT_CANARY normalises to fewer than 16 characters after " +
     "NFKC + invisibles strip. Canaries composed largely of fullwidth " +

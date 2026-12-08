@@ -1,3 +1,4 @@
+import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
 import type { TextLengthLimit } from "./text-length.ts";
 import { findGenerateTextLengthViolation, measureGenerateTextLength } from "./text-length.ts";
 
@@ -169,10 +170,31 @@ export type RepairResult<Usage> =
 /** Orchestrates paragraph repair through a caller-supplied generation callback. */
 export async function runTextRepairLoop<Usage>(options: RepairOptions<Usage>): Promise<RepairResult<Usage>> {
   const maxAttempts = options.maxAttempts ?? 2;
-  if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 2)
-    throw new Error("Repair is limited to one or two calls");
-  if (!options.limits.length || options.limits.some(limit => !Number.isInteger(limit.value) || limit.value < 1))
-    throw new Error("Repair requires positive integer length limits");
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 2) {
+    throw new MuxAiError("Repair is limited to one or two calls", {
+      code: MUX_AI_ERROR_CODES.PARAMETER_OUT_OF_RANGE,
+      type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
+      source: MUX_AI_ERROR_SOURCES.REQUEST,
+      facts: { parameter: "maxAttempts", value: Number.isFinite(maxAttempts) ? maxAttempts : String(maxAttempts), min: 1, max: 2, integer: true },
+    });
+  }
+  if (!options.limits.length) {
+    throw new MuxAiError("Repair requires at least one length limit", {
+      code: MUX_AI_ERROR_CODES.INVALID_PARAMETER,
+      type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
+      source: MUX_AI_ERROR_SOURCES.REQUEST,
+      facts: { parameter: "limits", reason: "empty" },
+    });
+  }
+  const invalidLimit = options.limits.findIndex(limit => !Number.isInteger(limit.value) || limit.value < 1);
+  if (invalidLimit !== -1) {
+    throw new MuxAiError("Repair requires positive integer length limits", {
+      code: MUX_AI_ERROR_CODES.INVALID_PARAMETER,
+      type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
+      source: MUX_AI_ERROR_SOURCES.REQUEST,
+      facts: { parameter: "limits", reason: "not_positive", index: invalidLimit },
+    });
+  }
   let content = options.content;
   const attempts: RepairAttempt<Usage>[] = [];
   if (!content.trim())

@@ -517,3 +517,13 @@ describe("chunkText", () => {
     expect(result).toEqual([]);
   });
 });
+
+describe("chunkText strategy", () => {
+  it("rejects a VTT strategy, which needs cues, as the caller's invalid option", () => {
+    expect(() => chunkText("Some text.", { type: "vtt", maxTokens: 100 })).toThrow(expect.objectContaining({
+      code: "invalid_parameter",
+      source: "request",
+      facts: expect.objectContaining({ parameter: "strategy.type", reason: "not_allowed", allowed: ["token"] }),
+    }));
+  });
+});
