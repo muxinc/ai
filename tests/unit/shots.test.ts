@@ -52,9 +52,9 @@ const mockCreateClient = vi.fn(() => ({
 
 const { getMuxClientFromEnv } = await import("../../src/lib/client-factory");
 
-/** Mux answered, but with something unusable: not step-retried, as the plain errors before weren't. */
+/** Mux answered, but with something unusable: step-retried, as the plain errors before were. */
 function unusableResponse(call: string, facts: Record<string, unknown>) {
-  return { code: "dependency_response_failed", type: "processing_error", source: "upstream", dependency: "mux_video", transient: false, facts: { call, ...facts } };
+  return { code: "dependency_response_failed", type: "processing_error", source: "upstream", dependency: "mux_video", transient: true, retryable: true, facts: { call, ...facts } };
 }
 
 beforeEach(() => {

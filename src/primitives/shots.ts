@@ -111,8 +111,8 @@ function mapManifestShots(
 }
 
 /**
- * Mux answered a shots call, but with something the SDK can't use. Not step-retried, as the
- * plain errors before it weren't. Never the manifest URL, which may be signed.
+ * Mux answered a shots call, but with something the SDK can't use. Never the manifest URL,
+ * which may be signed.
  */
 function shotsResponseError(message: string, call: string, facts: Record<string, string>): MuxAiError {
   return new MuxAiError(message, {
@@ -121,6 +121,10 @@ function shotsResponseError(message: string, call: string, facts: Record<string,
     source: MUX_AI_ERROR_SOURCES.UPSTREAM,
     dependency: MUX_AI_ERROR_DEPENDENCIES.MUX_VIDEO,
     facts: { call, ...facts },
+    // Step-retried, as the plain errors before it were: a status or manifest read while Mux
+    // updates it (e.g. `completed` right after a request) can be fine on the next read.
+    transient: true,
+    retryable: true,
   });
 }
 
