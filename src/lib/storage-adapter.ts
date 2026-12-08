@@ -12,10 +12,13 @@ import { createPresignedGetUrl, putObjectToS3 } from "./s3-sigv4.ts";
  * storage adapter, S3 keys. The service running the SDK supplies them, so their
  * absence is an `internal` problem. `missing` names the settings, never values.
  */
-export function storageNotConfiguredError(missing: string[]): MuxAiError {
-  return new MuxAiError(
-    "Storage configuration is required for uploading. Provide s3Endpoint and s3Bucket in options " +
+export function storageNotConfiguredError(
+  missing: string[],
+  message = "Storage configuration is required for uploading. Provide s3Endpoint and s3Bucket in options " +
     "or set S3_ENDPOINT and S3_BUCKET. If no storageAdapter is supplied, also set S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY.",
+): MuxAiError {
+  return new MuxAiError(
+    message,
     {
       code: MUX_AI_ERROR_CODES.STORAGE_NOT_CONFIGURED,
       type: MUX_AI_ERROR_TYPES.SERVER_ERROR,

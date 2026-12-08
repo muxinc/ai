@@ -40,7 +40,11 @@ export class WorkflowStorageClient {
     const secretAccessKey = input.secretAccessKey ?? this.secretAccessKey;
 
     if (!accessKeyId || !secretAccessKey) {
-      throw storageNotConfiguredError(["S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"]);
+      // This client reads keys only from its options and the operation input, never the environment.
+      throw storageNotConfiguredError(
+        ["accessKeyId", "secretAccessKey"],
+        "Storage credentials are required. Provide accessKeyId/secretAccessKey in WorkflowStorageClient options or in the storage operation input.",
+      );
     }
 
     return { accessKeyId, secretAccessKey };

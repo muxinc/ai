@@ -43,6 +43,12 @@ describe("repair model configuration and defensive output handling", () => {
     }
   });
 
+  it("names an AI SDK model's provider as the SDK does, so its provider rules apply", async () => {
+    vi.mocked(generateText).mockResolvedValueOnce({ finishReason: "stop", output: undefined, usage: { totalTokens: 3 } } as any);
+    const result = await createTextRepairGenerator({ model: createOpenAI({ apiKey: "test" }).responses("gpt-6-luna") })(plan);
+    expect(result).toMatchObject({ errorCause: { facts: { provider: "openai", model: "gpt-6-luna" } } });
+  });
+
   it("reports a stop with no output as model_output_missing, keeping the call's usage", async () => {
     vi.mocked(generateText).mockResolvedValueOnce({ finishReason: "stop", output: undefined, usage: { totalTokens: 12 } } as any);
     const result = await createTextRepairGenerator({ model: "custom/model" })(plan);

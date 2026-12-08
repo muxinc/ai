@@ -90,9 +90,10 @@ describe("classified S3 uploads", () => {
     await expect(putObjectWithStorageAdapter({ ...target, accessKeyId: undefined }, undefined))
       .rejects
       .toMatchObject({ code: "storage_not_configured", source: "internal" });
+    // The client reads keys only from its options and the operation input, so those are what's missing.
     await expect(new WorkflowStorageClient().putObject({ ...target, accessKeyId: undefined, secretAccessKey: undefined }))
       .rejects
-      .toMatchObject({ code: "storage_not_configured" });
+      .toMatchObject({ code: "storage_not_configured", facts: { missing: ["accessKeyId", "secretAccessKey"] } });
   });
 
   it("classifies an upload through the workflow storage client", async () => {

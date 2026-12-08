@@ -2,7 +2,7 @@ import { generateText, jsonSchema, NoObjectGeneratedError, Output } from "ai";
 
 import type { TokenUsage } from "../types.ts";
 
-import { getGeneratedOutputWithContentPolicyHandling, incompleteGenerationError, withContentPolicyErrorHandling } from "./content-policy-error.ts";
+import { canonicalModelProvider, getGeneratedOutputWithContentPolicyHandling, incompleteGenerationError, withContentPolicyErrorHandling } from "./content-policy-error.ts";
 import type { ModelCallContext } from "./content-policy-error.ts";
 import { recordModelCallFailure } from "./model-call-diagnostics.ts";
 import { CANARY_TRIPWIRE, NON_DISCLOSURE_CONSTRAINT, promptDedent } from "./prompt-fragments.ts";
@@ -38,7 +38,7 @@ export interface TextRepairModelOptions {
  * itself so callers can choose their own orchestration and usage persistence.
  */
 export function createTextRepairGenerator(options: TextRepairModelOptions) {
-  const provider = typeof options.model === "object" ? options.model.provider : "gateway";
+  const provider = typeof options.model === "object" ? canonicalModelProvider(options.model.provider) : "gateway";
   const modelId = typeof options.model === "object" ? options.model.modelId : options.model;
   const context: ModelCallContext = options.context ?? { call: "repair_text", provider, model: modelId };
   return async (plan: RepairPlan): Promise<RepairCall<TokenUsage>> => {

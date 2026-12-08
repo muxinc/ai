@@ -597,17 +597,8 @@ async function generateInsightsWithAI(
   }), undefined, context).catch((error: unknown) => {
     throw modelStepError(error, "Engagement insights model call failed", { ...context });
   });
+  // Missing output is raised here as `model_output_missing`, step-retried like every workflow's.
   const output = getGeneratedOutputWithContentPolicyHandling(response, context);
-
-  if (!output) {
-    throw new MuxAiError("AI returned empty or unparseable response", {
-      code: MUX_AI_ERROR_CODES.MODEL_OUTPUT_MISSING,
-      type: MUX_AI_ERROR_TYPES.PROCESSING_ERROR,
-      source: MUX_AI_ERROR_SOURCES.UPSTREAM,
-      dependency: MUX_AI_ERROR_DEPENDENCIES.AI_PROVIDER,
-      facts: { call: "generate_engagement_insights", provider, model: modelId },
-    });
-  }
 
   // Detect schema-smuggling at each nested level. zod.strip() has
   // already removed the extras from response.output, so we re-parse

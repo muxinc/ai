@@ -637,7 +637,7 @@ export function modelStepError(error: unknown, message: string, facts: MuxAiErro
  * Anything else is kept as given, and is coded by status (Vertex AI included: its errors aren't
  * the Gemini API's).
  */
-function canonicalModelProvider(provider: string): string {
+export function canonicalModelProvider(provider: string): string {
   if (provider === "google.generative-ai") {
     return "google";
   }
