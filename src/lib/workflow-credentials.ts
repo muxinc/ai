@@ -18,6 +18,7 @@ import type {
 
 import type { ClassifiedErrorsOption } from "./mux-ai-error.ts";
 import { providerConfigError, providerNotConfiguredError } from "./provider-config-errors.ts";
+import { currentStepAttempt } from "./rate-limit.ts";
 import type { SigningContext } from "./url-signing.ts";
 import { decryptFromWorkflow, isEncryptedPayload } from "./workflow-crypto.ts";
 
@@ -189,10 +190,15 @@ function createWorkflowMuxClient(options: DirectMuxCredentials): WorkflowMuxClie
     async createClient() {
       // Dynamic import to avoid pulling @mux/ts into workflow VM bundles.
       const { default: MuxClient } = await import("@mux/ts");
+      // One retry owner: inside a Workflow DevKit step the step retries (transient failures, and
+      // rate limits through `rateLimitStepRetry` where a step opts in), so the client's own retries
+      // (2 by default, within seconds) are off. Outside a step they're all a caller has, so they stay.
+      const inStep = (await currentStepAttempt()) !== undefined;
       return new MuxClient({
         tokenId: options.tokenId,
         tokenSecret: options.tokenSecret,
         authorizationToken: options.authorizationToken,
+        ...(inStep && { maxRetries: 0 }),
       });
     },
     getSigningKey() {

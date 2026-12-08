@@ -188,6 +188,15 @@ Both flags are policies decided from the classification, not by hand: the site's
 - **Transient implies retryable.** If retrying the step may succeed, so may resubmitting.
 - Only non-transient errors are named `FatalError`, which tells Workflow DevKit not to retry the step.
 
+### Rate limits
+
+A 429 is retried in one place only: the step that made the call (`src/lib/rate-limit.ts`). Inside a Workflow DevKit step the Mux client runs with `maxRetries: 0`, and nothing loops inside a step. Outside a step it keeps its own retries, since nothing else retries for the caller.
+
+- **The classifier records what the 429 said** as facts: `retryAfterMs` (from `retry-after-ms` or `retry-after`), `rateLimitLimit` and `rateLimitRemaining` (from `x-ratelimit-*`). `muxVideoCallError()` and `dependencyErrorFrom()` do this.
+- **A policy per dependency decides the wait** (`RateLimitPolicy`; `MUX_VIDEO_RATE_LIMIT_POLICY` for Mux Video): `Retry-After` as the floor plus full jitter over a window that doubles each attempt, so competing jobs spread out. `Retry-After` alone isn't enough: it says when *a* request may be allowed, not when this one will, so callers that all wait exactly that long collide again.
+- **`rateLimitStepRetry(error, policy, { step })`**, called where the step catches the failure (`step` is the step function's name), returns the same classified error marked as Workflow DevKit's `RetryableError` (that name, plus a `retryAfter` date) while the policy has attempts left. Throw it: Workflow DevKit waits durably and reruns only that step, and earlier steps' results (paid work) are reused. It returns `undefined` on the last attempt, outside a step, and when the running step isn't `step` (the function was called inline from another step), so the failure is handled as it would be without it. Set the step's `maxRetries` to the policy's.
+- **Keep each call that can be rate limited in a step of its own**, after any paid work and with nothing before it that can't be repeated. The SDK's track writes are split this way (`clearTrackConflicts`, then `createTrack`); call `replaceAndCreateTrack()` and its variants from a workflow body. Called from inside another step, their steps run inline: a 429 is then not waited out but returned as `create_failed` with the deleted tracks, since a retry would rerun the caller's whole step and lose them.
+
 ## What else an error carries
 
 None of this is end-user data.
