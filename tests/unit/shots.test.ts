@@ -362,8 +362,11 @@ describe("waitForShotsForAsset", () => {
       maxAttempts: 3,
     });
     const expectation = expect(promise).rejects.toMatchObject({
-      publicType: "validation_error",
-      publicMessage: "Shot generation was skipped for asset test-asset-123; the asset may have no video track.",
+      code: "shots_generation_skipped",
+      type: "validation_error",
+      source: "asset",
+      retryable: false,
+      facts: { assetId: "test-asset-123" },
     });
 
     await vi.runAllTimersAsync();

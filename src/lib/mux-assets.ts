@@ -1,8 +1,6 @@
 import type { MuxAsset, PlaybackAsset, PlaybackPolicy, WorkflowCredentialsInput, WorkflowMuxClient } from "../types.ts";
 
 import { getMuxClientFromEnv } from "./client-factory.ts";
-import { LegacyMuxAiError } from "./legacy-mux-ai-error.ts";
-import type { ClassifiedErrorsOption } from "./mux-ai-error.ts";
 import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError, wrapError } from "./mux-ai-error.ts";
 import { muxAssetFetchError } from "./mux-video-errors.ts";
 
@@ -12,7 +10,7 @@ import { muxAssetFetchError } from "./mux-video-errors.ts";
  * Throws an error if no public or signed playback ID is found.
  */
 // Use the asset payload we already fetched to avoid extra Mux Video API calls.
-function getPlaybackId(asset: MuxAsset, options: ClassifiedErrorsOption = {}): { id: string; policy: PlaybackPolicy } {
+function getPlaybackId(asset: MuxAsset): { id: string; policy: PlaybackPolicy } {
   const playbackIds = asset.playback_ids || [];
 
   // First, try to find a public playback ID
@@ -27,11 +25,7 @@ function getPlaybackId(asset: MuxAsset, options: ClassifiedErrorsOption = {}): {
     return { id: signedPlaybackId.id, policy: "signed" };
   }
 
-  const message = "No public or signed playback ID found for this asset. DRM playback IDs are not currently supported.";
-  if (!options.classifiedErrors) {
-    throw new LegacyMuxAiError(message, { type: "validation_error" });
-  }
-  throw new MuxAiError(message, {
+  throw new MuxAiError("No public or signed playback ID found for this asset. DRM playback IDs are not currently supported.", {
     code: MUX_AI_ERROR_CODES.PLAYBACK_ID_NOT_FOUND,
     type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
     source: MUX_AI_ERROR_SOURCES.ASSET,
@@ -59,8 +53,8 @@ export function isVideoOnlyAsset(asset: MuxAsset): boolean {
   return hasVideoTrack && !hasAudioTrack;
 }
 
-function toPlaybackAsset(asset: MuxAsset, options: ClassifiedErrorsOption = {}): PlaybackAsset {
-  const { id: playbackId, policy } = getPlaybackId(asset, options);
+function toPlaybackAsset(asset: MuxAsset): PlaybackAsset {
+  const { id: playbackId, policy } = getPlaybackId(asset);
   return { asset, playbackId, policy };
 }
 
@@ -68,21 +62,12 @@ export async function getPlaybackIdForAsset(
   assetId: string,
   credentials?: WorkflowCredentialsInput,
   assetSnapshot?: MuxAsset,
-  options: ClassifiedErrorsOption = {},
 ): Promise<PlaybackAsset> {
   "use step";
   // Centralize the Mux Video API fetch so callers can reuse the same asset payload
   // for playback IDs, duration, and other derived fields without double-hitting.
   // Note: getMuxAsset still resolves Mux token ID/secret from env or provided
   // credentials to preserve multi-tenant behavior.
-  if (!options.classifiedErrors) {
-    const asset = assetSnapshot ?? await getMuxAsset(assetId, credentials);
-    if (asset.id !== assetId) {
-      throw new LegacyMuxAiError("Asset snapshot does not match the requested asset ID.", { type: "validation_error" });
-    }
-    return toPlaybackAsset(asset);
-  }
-
   let asset = assetSnapshot;
   if (!asset) {
     // Only Mux's answer is classified by status: a client that can't be built (e.g. no
@@ -118,7 +103,7 @@ export async function getPlaybackIdForAsset(
       facts: { assetId, returnedAssetId: asset.id },
     });
   }
-  return toPlaybackAsset(asset, options);
+  return toPlaybackAsset(asset);
 }
 
 export async function getPlaybackIdForAssetWithClient(

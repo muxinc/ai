@@ -269,11 +269,10 @@ describe("generateChapters scene context", () => {
 describe("generateChapters classified errors", () => {
   const modelFacts = { call: "generate_chapters", provider: "openai", model: "test-model", assetId: "asset-123" };
 
-  it("requires the transcript, with classified errors", async () => {
+  it("requires the transcript", async () => {
     await generateChapters("asset-123");
 
-    expect(vi.mocked(fetchTranscriptForAsset).mock.calls[0][2]).toMatchObject({ required: true, classifiedErrors: true });
-    expect(vi.mocked(getPlaybackIdForAsset).mock.calls[0][3]).toEqual({ classifiedErrors: true });
+    expect(vi.mocked(fetchTranscriptForAsset).mock.calls[0][2]).toMatchObject({ required: true });
   });
 
   it("codes a signed asset without signing keys as signing_credentials_missing", async () => {

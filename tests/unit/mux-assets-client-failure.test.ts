@@ -14,7 +14,7 @@ describe("getPlaybackIdForAsset with classified errors", () => {
   it("reports a Mux client that can't be built (e.g. no credentials) as the service's configuration, not a Mux outage", async () => {
     getMuxClientFromEnv.mockRejectedValue(new Error("Mux credentials are required. Provide credentials or set MUX_TOKEN_ID and MUX_TOKEN_SECRET."));
 
-    await expect(getPlaybackIdForAsset("asset-1", undefined, undefined, { classifiedErrors: true })).rejects.toMatchObject({
+    await expect(getPlaybackIdForAsset("asset-1", undefined, undefined)).rejects.toMatchObject({
       type: "server_error",
       source: "internal",
       transient: false,
@@ -27,7 +27,7 @@ describe("getPlaybackIdForAsset with classified errors", () => {
     const retrieve = vi.fn().mockRejectedValue(Object.assign(new Error("503 Service Unavailable"), { status: 503 }));
     getMuxClientFromEnv.mockResolvedValue({ createClient: async () => ({ video: { assets: { retrieve } } }) });
 
-    await expect(getPlaybackIdForAsset("asset-1", undefined, undefined, { classifiedErrors: true })).rejects.toMatchObject({
+    await expect(getPlaybackIdForAsset("asset-1", undefined, undefined)).rejects.toMatchObject({
       source: "upstream",
       dependency: "mux_video",
       transient: true,

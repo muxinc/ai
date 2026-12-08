@@ -104,11 +104,10 @@ beforeEach(() => {
 describe("getSummaryAndTags classified errors", () => {
   const modelFacts = { call: "generate_summary", provider: "openai", model: "test-model", assetId: "asset-123" };
 
-  it("opts in to classified errors from the asset and transcript helpers", async () => {
+  it("fetches the transcript without requiring it", async () => {
     await getSummaryAndTags("asset-123");
 
-    expect(vi.mocked(getPlaybackIdForAsset).mock.calls[0][3]).toEqual({ classifiedErrors: true });
-    expect(vi.mocked(fetchTranscriptForAsset).mock.calls[0][2]).toMatchObject({ required: false, classifiedErrors: true });
+    expect(vi.mocked(fetchTranscriptForAsset).mock.calls[0][2]).toMatchObject({ required: false });
   });
 
   it("codes an unknown tone as invalid_parameter", async () => {
@@ -156,12 +155,12 @@ describe("getSummaryAndTags classified errors", () => {
     expect(generateText).not.toHaveBeenCalled();
   });
 
-  it("downloads the storyboard with classified errors in base64 mode", async () => {
+  it("downloads the storyboard in base64 mode, naming the call", async () => {
     vi.mocked(downloadImageAsBase64).mockResolvedValue({ base64Data: "data:image/jpeg;base64,AAAA" } as any);
 
     await getSummaryAndTags("asset-123", { imageSubmissionMode: "base64" });
 
-    expect(downloadImageAsBase64).toHaveBeenCalledWith("https://image.example/storyboard.jpg", undefined, { classifiedErrors: true, call: "fetch_storyboard" });
+    expect(downloadImageAsBase64).toHaveBeenCalledWith("https://image.example/storyboard.jpg", undefined, { call: "fetch_storyboard" });
     const request = vi.mocked(generateText).mock.calls[0][0];
     expect(request.messages![0].content[1]).toEqual({ type: "image", image: "data:image/jpeg;base64,AAAA" });
   });

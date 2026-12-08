@@ -7,11 +7,9 @@ import type { Env } from "../env.ts";
 import env from "../env.ts";
 import type { MuxAIOptions, WorkflowCredentialsInput } from "../types.ts";
 
-import type { ClassifiedErrorsOption } from "./mux-ai-error.ts";
 import { internalError } from "./mux-ai-error.ts";
 import {
   modelRetiredError,
-  providerConfigError,
   providerNotConfiguredError,
   providerUnsupportedError,
 } from "./provider-config-errors.ts";
@@ -31,11 +29,6 @@ export type SupportedEmbeddingProvider = "openai" | "google" | "baseten" | "open
  * so there is no model catalog to evaluate against.
  */
 type EvalSupportedProvider = Exclude<SupportedProvider, "baseten" | "openai-compatible">;
-
-// Every workflow that uses a language model is on the classified error model, so the
-// language-model path always classifies its configuration failures. The embedding path
-// takes the opt-in, since embeddings haven't moved yet.
-const CLASSIFIED: ClassifiedErrorsOption = { classifiedErrors: true };
 
 // Model ID unions inferred from ai-sdk provider call signatures
 type OpenAIModelId = Parameters<ReturnType<typeof createOpenAI>["chat"]>[0];
@@ -96,13 +89,13 @@ function resolveBasetenLanguageModelId(model?: string): string {
   return resolved;
 }
 
-function resolveBasetenEmbeddingModelId(options: ClassifiedErrorsOption, model?: string): string {
+function resolveBasetenEmbeddingModelId(model?: string): string {
   const resolved = model ?? env.BASETEN_EMBEDDING_MODEL;
   if (!resolved) {
-    throw providerConfigError(providerNotConfiguredError(
+    throw providerNotConfiguredError(
       "Baseten embedding model is required. Pass `model` when provider is \"baseten\" or set BASETEN_EMBEDDING_MODEL.",
       { provider: "baseten", reason: "model_missing", settings: ["BASETEN_EMBEDDING_MODEL"] },
-    ), options);
+    );
   }
   return resolved;
 }
@@ -118,13 +111,13 @@ function resolveOpenAICompatibleLanguageModelId(model?: string): string {
   return resolved;
 }
 
-function resolveOpenAICompatibleEmbeddingModelId(options: ClassifiedErrorsOption, model?: string): string {
+function resolveOpenAICompatibleEmbeddingModelId(model?: string): string {
   const resolved = model ?? env.OPENAI_COMPATIBLE_EMBEDDING_MODEL;
   if (!resolved) {
-    throw providerConfigError(providerNotConfiguredError(
+    throw providerNotConfiguredError(
       "OpenAI-compatible embedding model is required. Pass `model` when provider is \"openai-compatible\" or set OPENAI_COMPATIBLE_EMBEDDING_MODEL.",
       { provider: "openai-compatible", reason: "model_missing", settings: ["OPENAI_COMPATIBLE_EMBEDDING_MODEL"] },
-    ), options);
+    );
   }
   return resolved;
 }
@@ -144,13 +137,12 @@ export function getDefaultLanguageModel<P extends SupportedProvider = SupportedP
 
 export function getDefaultEmbeddingModel<P extends SupportedEmbeddingProvider = SupportedEmbeddingProvider>(
   provider: P,
-  options: ClassifiedErrorsOption = {},
 ): EmbeddingModelIdByProvider[P] {
   if (provider === "baseten") {
-    return resolveBasetenEmbeddingModelId(options) as EmbeddingModelIdByProvider[P];
+    return resolveBasetenEmbeddingModelId() as EmbeddingModelIdByProvider[P];
   }
   if (provider === "openai-compatible") {
-    return resolveOpenAICompatibleEmbeddingModelId(options) as EmbeddingModelIdByProvider[P];
+    return resolveOpenAICompatibleEmbeddingModelId() as EmbeddingModelIdByProvider[P];
   }
 
   return DEFAULT_EMBEDDING_MODELS[
@@ -426,10 +418,9 @@ export function resolveLanguageModelConfig<P extends SupportedProvider = Support
 
 export function resolveEmbeddingModelConfig<P extends SupportedEmbeddingProvider = "openai">(
   options: MuxAIOptions & { provider?: P; model?: EmbeddingModelIdByProvider[P] } = {},
-  errorOptions: ClassifiedErrorsOption = {},
 ): { provider: P; modelId: EmbeddingModelIdByProvider[P] } {
   const provider = options.provider || ("openai" as P);
-  const modelId = (options.model || getDefaultEmbeddingModel(provider, errorOptions)) as EmbeddingModelIdByProvider[P];
+  const modelId = (options.model || getDefaultEmbeddingModel(provider)) as EmbeddingModelIdByProvider[P];
 
   return { provider, modelId };
 }
@@ -628,12 +619,12 @@ export function calculateCost(
   return calculateModelCost(defaultModelId, inputTokens, outputTokens, cachedInputTokens, cacheWriteTokens);
 }
 
-function requireEnv(value: string | undefined, name: string, provider: SupportedProvider, options: ClassifiedErrorsOption): string {
+function requireEnv(value: string | undefined, name: string, provider: SupportedProvider): string {
   if (!value) {
-    throw providerConfigError(providerNotConfiguredError(
+    throw providerNotConfiguredError(
       `Missing ${name}. Set ${name} in your environment or pass it in options.`,
       { provider, reason: "api_key_missing", settings: [name] },
-    ), options);
+    );
   }
   return value;
 }
@@ -670,20 +661,20 @@ function isDedicatedBasetenModelUrl(value: string | undefined): boolean {
 // Baseten serves dedicated deployments at ".../sync/v1" endpoints ("/predict"
 // endpoints are not OpenAI-compatible), so validate up front rather than
 // letting requests fail opaquely.
-function validateDedicatedBasetenUrl(url: string, kind: ModelKind, options: ClassifiedErrorsOption): string {
+function validateDedicatedBasetenUrl(url: string, kind: ModelKind): string {
   if (kind === "language") {
     if (!url.includes("/sync/v1")) {
-      throw providerConfigError(providerNotConfiguredError(
+      throw providerNotConfiguredError(
         "Baseten dedicated deployment URLs must be /sync/v1 endpoints for language models (\"/predict\" URLs are not supported). " +
         "Update BASETEN_URL (or basetenUrl in credentials) to the deployment's /sync/v1 URL.",
         { provider: "baseten", reason: "base_url_unsupported", settings: ["BASETEN_URL", "basetenUrl"] },
-      ), options);
+      );
     }
     return url;
   }
 
   if (!url.includes("/sync")) {
-    throw providerConfigError(basetenEmbeddingUrlUnsupportedError(), options);
+    throw basetenEmbeddingUrlUnsupportedError();
   }
   return url;
 }
@@ -704,24 +695,24 @@ function basetenEndpointBaseUrl(url: string, kind: ModelKind): string {
   return url;
 }
 
-function basetenBaseUrlFromUrl(url: string | undefined, kind: ModelKind, options: ClassifiedErrorsOption): string {
+function basetenBaseUrlFromUrl(url: string | undefined, kind: ModelKind): string {
   const normalized = normalizeBaseUrl(url);
   if (!normalized) {
     if (kind === "embedding") {
-      throw providerConfigError(providerNotConfiguredError(
+      throw providerNotConfiguredError(
         "Baseten embedding URL is required. Set BASETEN_EMBEDDING_URL or provide basetenEmbeddingUrl in credentials.",
         { provider: "baseten", reason: "base_url_missing", settings: ["BASETEN_EMBEDDING_URL", "basetenEmbeddingUrl"] },
-      ), options);
+      );
     }
     return BASETEN_MODEL_APIS_BASE_URL;
   }
 
   if (isDedicatedBasetenModelUrl(normalized)) {
-    return basetenEndpointBaseUrl(validateDedicatedBasetenUrl(normalized, kind, options), kind);
+    return basetenEndpointBaseUrl(validateDedicatedBasetenUrl(normalized, kind), kind);
   }
 
   if (kind === "embedding") {
-    throw providerConfigError(basetenEmbeddingUrlUnsupportedError(), options);
+    throw basetenEmbeddingUrlUnsupportedError();
   }
 
   // Any other URL is a shared OpenAI-compatible base URL.
@@ -731,7 +722,6 @@ function basetenBaseUrlFromUrl(url: string | undefined, kind: ModelKind, options
 function resolveBasetenBaseUrlFromRecord(
   record: Record<string, unknown> | undefined,
   kind: ModelKind,
-  options: ClassifiedErrorsOption,
 ): string {
   // Embeddings never fall back to the language deployment's URL: reusing an
   // LLM's /sync/v1 endpoint for embed requests fails opaquely at runtime, so
@@ -740,21 +730,18 @@ function resolveBasetenBaseUrlFromRecord(
     return basetenBaseUrlFromUrl(
       readCredentialString(record, "basetenEmbeddingUrl") ?? env.BASETEN_EMBEDDING_URL,
       kind,
-      options,
     );
   }
 
   return basetenBaseUrlFromUrl(
     readCredentialString(record, "basetenUrl") ?? env.BASETEN_URL,
     kind,
-    options,
   );
 }
 
 function resolveOpenAICompatibleSettingsFromRecord(
   record: Record<string, unknown> | undefined,
   kind: ModelKind,
-  options: ClassifiedErrorsOption,
 ): OpenAICompatibleSettings {
   // Some local or self-hosted OpenAI-compatible endpoints don't require a key.
   const apiKey = readCredentialString(record, "openaiCompatibleApiKey") ?? env.OPENAI_COMPATIBLE_API_KEY;
@@ -768,7 +755,7 @@ function resolveOpenAICompatibleSettingsFromRecord(
   );
 
   if (!baseUrl) {
-    throw providerConfigError(providerNotConfiguredError(
+    throw providerNotConfiguredError(
       "OpenAI-compatible base URL is required. Set OPENAI_COMPATIBLE_BASE_URL or provide openaiCompatibleBaseUrl in credentials.",
       {
         provider: "openai-compatible",
@@ -777,7 +764,7 @@ function resolveOpenAICompatibleSettingsFromRecord(
             ["OPENAI_COMPATIBLE_EMBEDDING_BASE_URL", "openaiCompatibleEmbeddingBaseUrl", "OPENAI_COMPATIBLE_BASE_URL", "openaiCompatibleBaseUrl"] :
             ["OPENAI_COMPATIBLE_BASE_URL", "openaiCompatibleBaseUrl"],
       },
-    ), options);
+    );
   }
 
   return { apiKey, baseURL: baseUrl };
@@ -821,28 +808,28 @@ export async function createLanguageModelFromConfig<P extends SupportedProvider 
 
   switch (provider) {
     case "openai": {
-      const apiKey = resolveProviderApiKeyFromCredentials("openai", resolvedCredentials, CLASSIFIED);
+      const apiKey = resolveProviderApiKeyFromCredentials("openai", resolvedCredentials);
       const openai = createOpenAI({ apiKey });
       return openai(modelId);
     }
     case "baseten": {
-      const apiKey = resolveProviderApiKeyFromCredentials("baseten", resolvedCredentials, CLASSIFIED);
-      const baseten = createBasetenProvider(apiKey, resolveBasetenBaseUrlFromRecord(credentialsRecord, "language", CLASSIFIED));
+      const apiKey = resolveProviderApiKeyFromCredentials("baseten", resolvedCredentials);
+      const baseten = createBasetenProvider(apiKey, resolveBasetenBaseUrlFromRecord(credentialsRecord, "language"));
       return baseten.chatModel(modelId);
     }
     case "openai-compatible": {
       const compatible = createGenericOpenAICompatibleProvider(
-        resolveOpenAICompatibleSettingsFromRecord(credentialsRecord, "language", CLASSIFIED),
+        resolveOpenAICompatibleSettingsFromRecord(credentialsRecord, "language"),
       );
       return compatible.chatModel(modelId);
     }
     case "anthropic": {
-      const apiKey = resolveProviderApiKeyFromCredentials("anthropic", resolvedCredentials, CLASSIFIED);
+      const apiKey = resolveProviderApiKeyFromCredentials("anthropic", resolvedCredentials);
       const anthropic = createAnthropic({ apiKey });
       return anthropic(modelId);
     }
     case "google": {
-      const apiKey = resolveProviderApiKeyFromCredentials("google", resolvedCredentials, CLASSIFIED);
+      const apiKey = resolveProviderApiKeyFromCredentials("google", resolvedCredentials);
       const google = createGoogleGenerativeAI({ apiKey });
       return google(modelId);
     }
@@ -865,37 +852,36 @@ export async function createEmbeddingModelFromConfig<
   provider: P,
   modelId: EmbeddingModelIdByProvider[P],
   credentials?: WorkflowCredentialsInput,
-  options: ClassifiedErrorsOption = {},
 ): Promise<EmbeddingModel> {
   const resolvedCredentials = await resolveWorkflowCredentials(credentials);
   const credentialsRecord = resolvedCredentials as Record<string, unknown>;
 
   switch (provider) {
     case "openai": {
-      const apiKey = resolveProviderApiKeyFromCredentials("openai", resolvedCredentials, options);
+      const apiKey = resolveProviderApiKeyFromCredentials("openai", resolvedCredentials);
       const openai = createOpenAI({ apiKey });
       return openai.embedding(modelId);
     }
     case "baseten": {
-      const apiKey = resolveProviderApiKeyFromCredentials("baseten", resolvedCredentials, options);
-      const baseten = createBasetenProvider(apiKey, resolveBasetenBaseUrlFromRecord(credentialsRecord, "embedding", options));
+      const apiKey = resolveProviderApiKeyFromCredentials("baseten", resolvedCredentials);
+      const baseten = createBasetenProvider(apiKey, resolveBasetenBaseUrlFromRecord(credentialsRecord, "embedding"));
       return baseten.textEmbeddingModel(modelId);
     }
     case "openai-compatible": {
       const compatible = createGenericOpenAICompatibleProvider(
-        resolveOpenAICompatibleSettingsFromRecord(credentialsRecord, "embedding", options),
+        resolveOpenAICompatibleSettingsFromRecord(credentialsRecord, "embedding"),
       );
       return compatible.textEmbeddingModel(modelId);
     }
     case "google": {
-      const apiKey = resolveProviderApiKeyFromCredentials("google", resolvedCredentials, options);
+      const apiKey = resolveProviderApiKeyFromCredentials("google", resolvedCredentials);
       const google = createGoogleGenerativeAI({ apiKey });
       return google.textEmbeddingModel(modelId);
     }
     default: {
       // Reachable from JavaScript callers, whatever the types say.
       const exhaustiveCheck: never = provider;
-      throw providerConfigError(providerUnsupportedError(`Unsupported embedding provider: ${exhaustiveCheck}`, exhaustiveCheck), options);
+      throw providerUnsupportedError(`Unsupported embedding provider: ${exhaustiveCheck}`, exhaustiveCheck);
     }
   }
 }
@@ -911,7 +897,7 @@ export function resolveLanguageModel<P extends SupportedProvider = SupportedProv
   switch (provider) {
     case "openai": {
       const apiKey = env.OPENAI_API_KEY;
-      requireEnv(apiKey, "OPENAI_API_KEY", provider, CLASSIFIED);
+      requireEnv(apiKey, "OPENAI_API_KEY", provider);
       const openai = createOpenAI({
         apiKey,
       });
@@ -924,8 +910,8 @@ export function resolveLanguageModel<P extends SupportedProvider = SupportedProv
     }
     case "baseten": {
       const apiKey = env.BASETEN_API_KEY;
-      requireEnv(apiKey, "BASETEN_API_KEY", provider, CLASSIFIED);
-      const baseten = createBasetenProvider(apiKey, resolveBasetenBaseUrlFromRecord(undefined, "language", CLASSIFIED));
+      requireEnv(apiKey, "BASETEN_API_KEY", provider);
+      const baseten = createBasetenProvider(apiKey, resolveBasetenBaseUrlFromRecord(undefined, "language"));
 
       return {
         provider,
@@ -935,7 +921,7 @@ export function resolveLanguageModel<P extends SupportedProvider = SupportedProv
     }
     case "openai-compatible": {
       const compatible = createGenericOpenAICompatibleProvider(
-        resolveOpenAICompatibleSettingsFromRecord(undefined, "language", CLASSIFIED),
+        resolveOpenAICompatibleSettingsFromRecord(undefined, "language"),
       );
 
       return {
@@ -946,7 +932,7 @@ export function resolveLanguageModel<P extends SupportedProvider = SupportedProv
     }
     case "anthropic": {
       const apiKey = env.ANTHROPIC_API_KEY;
-      requireEnv(apiKey, "ANTHROPIC_API_KEY", provider, CLASSIFIED);
+      requireEnv(apiKey, "ANTHROPIC_API_KEY", provider);
       const anthropic = createAnthropic({
         apiKey,
       });
@@ -959,7 +945,7 @@ export function resolveLanguageModel<P extends SupportedProvider = SupportedProv
     }
     case "google": {
       const apiKey = env.GOOGLE_GENERATIVE_AI_API_KEY;
-      requireEnv(apiKey, "GOOGLE_GENERATIVE_AI_API_KEY", provider, CLASSIFIED);
+      requireEnv(apiKey, "GOOGLE_GENERATIVE_AI_API_KEY", provider);
       const google = createGoogleGenerativeAI({
         apiKey,
       });
@@ -983,14 +969,13 @@ export function resolveLanguageModel<P extends SupportedProvider = SupportedProv
  */
 export function resolveEmbeddingModel<P extends SupportedEmbeddingProvider = "openai">(
   options: MuxAIOptions & { provider?: P; model?: EmbeddingModelIdByProvider[P] } = {},
-  errorOptions: ClassifiedErrorsOption = {},
 ): { provider: P; modelId: EmbeddingModelIdByProvider[P]; model: EmbeddingModel } {
-  const { provider, modelId } = resolveEmbeddingModelConfig(options, errorOptions);
+  const { provider, modelId } = resolveEmbeddingModelConfig(options);
 
   switch (provider) {
     case "openai": {
       const apiKey = env.OPENAI_API_KEY;
-      requireEnv(apiKey, "OPENAI_API_KEY", provider, errorOptions);
+      requireEnv(apiKey, "OPENAI_API_KEY", provider);
       const openai = createOpenAI({
         apiKey,
       });
@@ -1003,8 +988,8 @@ export function resolveEmbeddingModel<P extends SupportedEmbeddingProvider = "op
     }
     case "baseten": {
       const apiKey = env.BASETEN_API_KEY;
-      requireEnv(apiKey, "BASETEN_API_KEY", provider, errorOptions);
-      const baseten = createBasetenProvider(apiKey, resolveBasetenBaseUrlFromRecord(undefined, "embedding", errorOptions));
+      requireEnv(apiKey, "BASETEN_API_KEY", provider);
+      const baseten = createBasetenProvider(apiKey, resolveBasetenBaseUrlFromRecord(undefined, "embedding"));
 
       return {
         provider,
@@ -1014,7 +999,7 @@ export function resolveEmbeddingModel<P extends SupportedEmbeddingProvider = "op
     }
     case "openai-compatible": {
       const compatible = createGenericOpenAICompatibleProvider(
-        resolveOpenAICompatibleSettingsFromRecord(undefined, "embedding", errorOptions),
+        resolveOpenAICompatibleSettingsFromRecord(undefined, "embedding"),
       );
 
       return {
@@ -1025,7 +1010,7 @@ export function resolveEmbeddingModel<P extends SupportedEmbeddingProvider = "op
     }
     case "google": {
       const apiKey = env.GOOGLE_GENERATIVE_AI_API_KEY;
-      requireEnv(apiKey, "GOOGLE_GENERATIVE_AI_API_KEY", provider, errorOptions);
+      requireEnv(apiKey, "GOOGLE_GENERATIVE_AI_API_KEY", provider);
       const google = createGoogleGenerativeAI({
         apiKey,
       });
@@ -1039,7 +1024,7 @@ export function resolveEmbeddingModel<P extends SupportedEmbeddingProvider = "op
     default: {
       // Reachable from JavaScript callers, whatever the types say.
       const exhaustiveCheck: never = provider;
-      throw providerConfigError(providerUnsupportedError(`Unsupported embedding provider: ${exhaustiveCheck}`, exhaustiveCheck), errorOptions);
+      throw providerUnsupportedError(`Unsupported embedding provider: ${exhaustiveCheck}`, exhaustiveCheck);
     }
   }
 }

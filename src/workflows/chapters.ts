@@ -491,11 +491,11 @@ async function generateChaptersInternal(
     provider: provider as SupportedProvider,
   });
   // Fetch asset and transcript
-  const { asset: assetData, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options.assetSnapshot, { classifiedErrors: true });
+  const { asset: assetData, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options.assetSnapshot);
   const assetDurationSeconds = getAssetDurationSecondsFromAsset(assetData);
   const effectiveScope = hasWorkflowScopeBoundaries(scope) ? scope : undefined;
   const resolvedScope = effectiveScope ?
-      resolveWorkflowScope(effectiveScope, assetDurationSeconds, { classifiedErrors: true, assetId }) :
+      resolveWorkflowScope(effectiveScope, assetDurationSeconds, { assetId }) :
     undefined;
   const isAudioOnly = isAudioOnlyAsset(assetData);
 
@@ -514,7 +514,6 @@ async function generateChaptersInternal(
     credentials,
     scope: effectiveScope,
     required: true,
-    classifiedErrors: true,
   });
   const transcriptTrack = transcriptResult.track!;
 

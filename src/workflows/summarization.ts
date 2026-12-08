@@ -710,7 +710,7 @@ async function getSummaryAndTagsInternal(
   const workflowCredentials = credentials;
 
   // Fetch asset data from Mux and grab playback/transcript details
-  const { asset: assetData, playbackId, policy } = await getPlaybackIdForAsset(assetId, workflowCredentials, options?.assetSnapshot, { classifiedErrors: true });
+  const { asset: assetData, playbackId, policy } = await getPlaybackIdForAsset(assetId, workflowCredentials, options?.assetSnapshot);
 
   const assetDurationSeconds = getAssetDurationSecondsFromAsset(assetData);
   // Detect if asset is audio-only
@@ -723,10 +723,10 @@ async function getSummaryAndTagsInternal(
         effectiveScope,
         assetDurationSeconds,
         getVideoTrackDurationSecondsFromAsset(assetData),
-        { classifiedErrors: true, assetId },
+        { assetId },
       );
   if (isAudioOnly && effectiveScope) {
-    resolveWorkflowScope(effectiveScope, assetDurationSeconds, { classifiedErrors: true, assetId });
+    resolveWorkflowScope(effectiveScope, assetDurationSeconds, { assetId });
   }
 
   // Audio-only assets require transcripts since there's no visual content
@@ -758,7 +758,6 @@ async function getSummaryAndTagsInternal(
           credentials: workflowCredentials,
           required: isAudioOnly,
           scope: effectiveScope,
-          classifiedErrors: true,
         }) :
       undefined;
   const transcriptText = transcriptResult?.transcriptText ?? "";
@@ -808,7 +807,7 @@ async function getSummaryAndTagsInternal(
       storyboardScope,
     );
     imageInput = imageSubmissionMode === "base64" ?
-        (await downloadImageAsBase64(imageUrl, imageDownloadOptions, { classifiedErrors: true, call: "fetch_storyboard" })).base64Data :
+        (await downloadImageAsBase64(imageUrl, imageDownloadOptions, { call: "fetch_storyboard" })).base64Data :
       imageUrl;
   }
 

@@ -1160,18 +1160,18 @@ async function generateTextInternal(
     provider: provider as SupportedProvider,
   });
 
-  const { asset, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options.assetSnapshot, { classifiedErrors: true });
+  const { asset, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options.assetSnapshot);
   const assetDurationSeconds = getAssetDurationSecondsFromAsset(asset);
   const isAudioOnly = isAudioOnlyAsset(asset);
   const effectiveScope = hasWorkflowScopeBoundaries(scope) ? scope : undefined;
-  const resolvedScope = effectiveScope ? resolveWorkflowScope(effectiveScope, assetDurationSeconds, { classifiedErrors: true, assetId }) : undefined;
+  const resolvedScope = effectiveScope ? resolveWorkflowScope(effectiveScope, assetDurationSeconds, { assetId }) : undefined;
   const storyboardScope = isAudioOnly ?
     undefined :
       resolveRenderableVideoScope(
         effectiveScope,
         assetDurationSeconds,
         getVideoTrackDurationSecondsFromAsset(asset),
-        { classifiedErrors: true, assetId },
+        { assetId },
       );
 
   if (useShots && isAudioOnly) {
@@ -1204,7 +1204,6 @@ async function generateTextInternal(
       credentials,
       required: true,
       scope: effectiveScope,
-      classifiedErrors: true,
     }),
     isAudioOnly ? undefined : getStoryboardUrl(playbackId, 640, shouldSign, credentials, storyboardScope),
     useShots ? getCompletedShots(assetId, credentials) : undefined,

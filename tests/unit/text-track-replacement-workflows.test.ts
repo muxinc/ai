@@ -185,7 +185,6 @@ describe("translateCaptions text track replacement", () => {
     expect((failed as MuxAiError).facts).not.toHaveProperty("deletedTracks");
     expect(failed).toMatchObject({ source: "upstream", dependency: "mux_video", facts: { call: "create_track", status: 503, assetId: "asset-1", languageCode: "es" } });
     expect((failed as any).causes).toEqual([expect.objectContaining({ message: "boom", status: 503 })]);
-    expect(vi.mocked(replaceAndCreateTextTrack)).toHaveBeenLastCalledWith(expect.objectContaining({ classifiedErrors: true }));
   });
 
   it("names the tracks already deleted when the create fails after deletions", async () => {
@@ -341,7 +340,6 @@ describe("editCaptions source track replacement", () => {
     expect(vi.mocked(putObjectWithStorageAdapter)).toHaveBeenLastCalledWith(
       expect.objectContaining({ body: VTT, key: expect.stringContaining("-original-") }),
       undefined,
-      { classifiedErrors: true },
     );
     expect(vi.mocked(createTextTrackOnMux)).toHaveBeenCalledWith(
       "asset-1",
@@ -429,7 +427,6 @@ describe("editCaptions source track replacement", () => {
 
     expect(error).toMatchObject({ code: "dependency_request_rejected", dependency: "mux_video", facts: { call: "create_track", status: 400, assetId: "asset-1", trackId: "track-en" } });
     expect((error as MuxAiError).facts).not.toHaveProperty("sourceRestored");
-    expect(vi.mocked(replaceSourceTrack)).toHaveBeenLastCalledWith(expect.objectContaining({ classifiedErrors: true }));
     expect(vi.mocked(createTextTrackOnMux)).not.toHaveBeenCalled();
   });
 });

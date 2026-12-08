@@ -1,6 +1,5 @@
 import env from "../env.ts";
 
-import type { ClassifiedErrorsOption } from "./mux-ai-error.ts";
 import { s3NoResponseError, s3ResponseError } from "./storage-errors.ts";
 
 const AWS4_ALGORITHM = "AWS4-HMAC-SHA256";
@@ -26,7 +25,7 @@ interface S3Target {
   key: string;
 }
 
-export interface PutObjectOptions extends S3Target, S3Credentials, ClassifiedErrorsOption {
+export interface PutObjectOptions extends S3Target, S3Credentials {
   body: string | Uint8Array;
   contentType?: string;
 }
@@ -199,7 +198,6 @@ export async function putObjectToS3({
   key,
   body,
   contentType,
-  classifiedErrors,
 }: PutObjectOptions): Promise<void> {
   const resolvedEndpoint = normalizeEndpoint(endpoint);
   const canonicalUri = buildCanonicalUri(resolvedEndpoint, bucket, key);
@@ -248,9 +246,6 @@ export async function putObjectToS3({
       body,
     });
   } catch (error) {
-    if (!classifiedErrors) {
-      throw error;
-    }
     throw s3NoResponseError("S3 PUT got no response", "put_object", error);
   }
 
@@ -258,9 +253,6 @@ export async function putObjectToS3({
     const errorBody = await response.text().catch(() => "");
     const detail = errorBody ? ` ${errorBody}` : "";
     const message = `S3 PUT failed (${response.status} ${response.statusText}).${detail}`;
-    if (!classifiedErrors) {
-      throw new Error(message);
-    }
     // S3's body can carry signed URLs, so it stays out of the message and reaches the
     // record only through the scrubbed cause summary.
     throw s3ResponseError(`S3 PUT failed (${response.status} ${response.statusText}).`, "put_object", response, errorBody, undefined, new Error(message));

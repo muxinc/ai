@@ -104,7 +104,7 @@ async function generateSingleChunkEmbedding({
 }): Promise<{ chunk: ChunkEmbedding; usage?: TokenUsage }> {
   "use step";
 
-  const model = await createEmbeddingModelFromConfig(provider, modelId, credentials, { classifiedErrors: true });
+  const model = await createEmbeddingModelFromConfig(provider, modelId, credentials);
   const context: ModelCallContext = { call: "generate_embedding", provider, model: modelId };
   const response = await withContentPolicyAwareRetry(() =>
     embed({
@@ -177,7 +177,7 @@ async function generateEmbeddingsInternal(
     scope,
   } = options;
 
-  const embeddingModel = resolveEmbeddingModelConfig({ ...options, provider, model }, { classifiedErrors: true });
+  const embeddingModel = resolveEmbeddingModelConfig({ ...options, provider, model });
   if (chunkingStrategy.type !== "token" && chunkingStrategy.type !== "vtt") {
     throw new MuxAiError("Unsupported chunking strategy.", {
       code: MUX_AI_ERROR_CODES.INVALID_PARAMETER,
@@ -187,11 +187,11 @@ async function generateEmbeddingsInternal(
     });
   }
   // Fetch asset and playback ID
-  const { asset: assetData, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options.assetSnapshot, { classifiedErrors: true });
+  const { asset: assetData, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options.assetSnapshot);
   const assetDurationSeconds = getAssetDurationSecondsFromAsset(assetData);
   const effectiveScope = hasWorkflowScopeBoundaries(scope) ? scope : undefined;
   if (effectiveScope) {
-    resolveWorkflowScope(effectiveScope, assetDurationSeconds, { classifiedErrors: true, assetId });
+    resolveWorkflowScope(effectiveScope, assetDurationSeconds, { assetId });
   }
 
   // Resolve signing context for signed playback IDs
@@ -209,7 +209,6 @@ async function generateEmbeddingsInternal(
     credentials,
     required: true,
     scope: effectiveScope,
-    classifiedErrors: true,
   });
 
   const transcriptText = transcriptResult.transcriptText;

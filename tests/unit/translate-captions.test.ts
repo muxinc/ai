@@ -7,7 +7,7 @@ import {
 } from "ai";
 import { describe, expect, it } from "vitest";
 
-import { IncompleteGenerationError } from "../../src/lib/content-policy-error";
+import { incompleteGenerationError } from "../../src/lib/content-policy-error";
 import { MuxAiError } from "../../src/lib/mux-ai-error";
 import { toPublicError } from "../../src/lib/public-error.ts";
 import type { TokenUsage } from "../../src/types";
@@ -160,12 +160,12 @@ describe("shouldSplitChunkTranslationError", () => {
   });
 
   it("allows splitting when the model hit its output limit", () => {
-    const error = new IncompleteGenerationError("length", "MAX_TOKENS");
+    const error = incompleteGenerationError("length", "MAX_TOKENS", undefined, { call: "translate_vtt_chunk", provider: "openai" });
     expect(shouldSplitChunkTranslationError(error)).toBe(true);
   });
 
   it("allows splitting for a serialized incomplete generation error", () => {
-    const serialized = JSON.parse(JSON.stringify(new IncompleteGenerationError("length", "MAX_TOKENS")));
+    const serialized = JSON.parse(JSON.stringify(incompleteGenerationError("length", "MAX_TOKENS", undefined, { call: "translate_vtt_chunk", provider: "openai" })));
     expect(shouldSplitChunkTranslationError(serialized)).toBe(true);
   });
 

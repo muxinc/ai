@@ -1,6 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { isLegacyMuxAiError } from "../../src/lib/legacy-mux-ai-error";
 import { MuxAiError } from "../../src/lib/mux-ai-error";
 import { toPublicError } from "../../src/lib/public-error";
 import type { Hotspot } from "../../src/primitives/hotspots";
@@ -12,6 +11,10 @@ import {
   mapShotsToHotspots,
 } from "../../src/workflows/engagement-insights";
 import { MOCK_HOTSPOTS_COMBINED, MOCK_SHOTS } from "../helpers/mock-engagement-data";
+
+const { getMuxClientFromEnv } = vi.hoisted(() => ({ getMuxClientFromEnv: vi.fn() }));
+
+vi.mock("../../src/lib/client-factory.ts", () => ({ getMuxClientFromEnv }));
 
 // ─────────────────────────────────────────────────────────────────────────────
 // mapShotsToHotspots
@@ -122,7 +125,6 @@ describe("generateEngagementInsights failures", () => {
       retryable: false,
       name: "FatalError",
     });
-    expect(isLegacyMuxAiError(error)).toBe(false);
     expect(toPublicError(error)).toMatchObject({ code: "parameter_out_of_range", facts: { parameter: "hotspotLimit", value: 11, min: 1, max: 10, integer: true } });
   });
 
@@ -133,5 +135,53 @@ describe("generateEngagementInsights failures", () => {
 
     expect(error).toMatchObject({ code: "asset_duration_unavailable", type: "validation_error", source: "asset", facts: { assetId: "asset-1" } });
     expect(toPublicError(error)).toMatchObject({ code: "asset_duration_unavailable", facts: { assetId: "asset-1" } });
+  });
+
+  describe("fetching the asset", () => {
+    beforeEach(() => {
+      getMuxClientFromEnv.mockReset();
+    });
+
+    it("rejects an asset with no public or signed playback ID as the asset's state", async () => {
+      const assetSnapshot = { id: "asset-1", duration: 60, playback_ids: [{ id: "pb-1", policy: "drm" }], tracks: [] } as unknown as MuxAsset;
+
+      const error = await failure(() => generateEngagementInsights("asset-1", { assetSnapshot }));
+
+      expect(error).toMatchObject({
+        code: "playback_id_not_found",
+        type: "validation_error",
+        source: "asset",
+        retryable: false,
+        facts: { assetId: "asset-1", playbackPolicies: ["drm"] },
+      });
+      expect(toPublicError(error)).toMatchObject({ code: "playback_id_not_found" });
+    });
+
+    it("codes a snapshot for another asset as the service's bug", async () => {
+      const assetSnapshot = { id: "asset-2", duration: 60, playback_ids: [{ id: "pb-1", policy: "public" }], tracks: [] } as unknown as MuxAsset;
+
+      const error = await failure(() => generateEngagementInsights("asset-1", { assetSnapshot }));
+
+      expect(error).toMatchObject({ code: "asset_snapshot_mismatch", type: "server_error", source: "internal", retryable: false, facts: { assetId: "asset-1", snapshotAssetId: "asset-2" } });
+    });
+
+    it("codes an asset Mux doesn't have as the caller's assetId", async () => {
+      const retrieve = vi.fn().mockRejectedValue(Object.assign(new Error("404 Not Found"), { status: 404, error: { error: { type: "not_found", messages: ["Asset not found"] } } }));
+      getMuxClientFromEnv.mockResolvedValue({ createClient: async () => ({ video: { assets: { retrieve } } }) });
+
+      const error = await failure(() => generateEngagementInsights("asset-1"));
+
+      expect(error).toMatchObject({ code: "asset_not_found", source: "request", dependency: "mux_video", retryable: false, facts: { call: "get_asset", status: 404, assetId: "asset-1", inputs: ["assetId"] } });
+      expect(toPublicError(error)).toMatchObject({ code: "asset_not_found", facts: { assetId: "asset-1" } });
+    });
+
+    it("step-retries a Mux outage while fetching the asset", async () => {
+      const retrieve = vi.fn().mockRejectedValue(Object.assign(new Error("503 Service Unavailable"), { status: 503 }));
+      getMuxClientFromEnv.mockResolvedValue({ createClient: async () => ({ video: { assets: { retrieve } } }) });
+
+      const error = await failure(() => generateEngagementInsights("asset-1"));
+
+      expect(error).toMatchObject({ source: "upstream", dependency: "mux_video", transient: true, retryable: true, facts: { call: "get_asset", status: 503, assetId: "asset-1" } });
+    });
   });
 });

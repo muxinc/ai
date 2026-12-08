@@ -1,4 +1,3 @@
-import { isLegacyMuxAiError } from "./legacy-mux-ai-error.ts";
 import type { ClassifiedError, MuxAiErrorCode, MuxAiErrorFacts, MuxAiErrorFactValue, MuxAiErrorType } from "./mux-ai-error.ts";
 import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES } from "./mux-ai-error.ts";
 import { legacyMp4SupportTooLargeMessage, legacyMp4SupportUnusableMessage } from "./mux-static-renditions.ts";
@@ -32,6 +31,11 @@ export interface PublicErrorMapping {
 }
 
 const TRY_AGAIN = " Please try again.";
+
+/** "asset <id>" when the asset is known, else "the asset". */
+function assetPhrase(facts: MuxAiErrorFacts): string {
+  return facts.assetId ? `asset ${text(facts.assetId)}` : "the asset";
+}
 
 /**
  * Wording for a failure whose code has no public mapping (or that has no code):
@@ -303,6 +307,22 @@ export const MUX_AI_ERROR_PUBLIC_MAPPINGS = {
   [MUX_AI_ERROR_CODES.STATIC_RENDITION_TIMEOUT]: {
     message: "The asset's static rendition wasn't ready in time. Please try again in a moment.",
   },
+  [MUX_AI_ERROR_CODES.SHOTS_GENERATION_FAILED]: {
+    facts: ["assetId"],
+    message: facts => `Mux couldn't detect shots for ${assetPhrase(facts)}. Delete its shots and generate them again, then try again.`,
+  },
+  [MUX_AI_ERROR_CODES.SHOTS_GENERATION_SKIPPED]: {
+    facts: ["assetId"],
+    message: facts => `Mux skipped shot detection for ${assetPhrase(facts)}; it may have no video track.`,
+  },
+  [MUX_AI_ERROR_CODES.SHOTS_DELETED]: {
+    facts: ["assetId"],
+    message: facts => `The shots for ${assetPhrase(facts)} have been deleted. Generate them again, then try again.`,
+  },
+  [MUX_AI_ERROR_CODES.SHOTS_GENERATION_TIMEOUT]: {
+    facts: ["assetId"],
+    message: facts => `Shot detection for ${assetPhrase(facts)} wasn't finished in time. Please try again in a moment.`,
+  },
   [MUX_AI_ERROR_CODES.DUBBING_FAILED]: {
     // The dubbing provider documents this text as safe to display.
     facts: ["providerError"],
@@ -355,8 +375,7 @@ function allowedFacts(facts: MuxAiErrorFacts | undefined, allowed: readonly stri
  * Builds the end-user view for errors on the shared model ({@link ClassifiedError}):
  * a code with a public mapping keeps its code and allowed facts and renders the
  * mapping's text; anything else renders `genericMessage`. Never includes the error's
- * own `message`, except for a legacy error (raised before classification), whose
- * message is end-user text and is shown as it always was. Consumers build one with their own mappings (which may include the
+ * own `message`. Consumers build one with their own mappings (which may include the
  * SDK's) and their own generic wording.
  */
 export function createPublicErrorView<TType extends string, TCode extends string>(config: {
@@ -364,10 +383,6 @@ export function createPublicErrorView<TType extends string, TCode extends string
   genericMessage: (error: ClassifiedError<TType, TCode>) => string;
 }): (error: ClassifiedError<TType, TCode>) => PublicError<TType, TCode> {
   return (error) => {
-    // Raised before classification: its message is end-user text (see LegacyMuxAiError).
-    if (isLegacyMuxAiError(error)) {
-      return { type: error.publicType as string as TType, message: error.publicMessage, retryable: error.retryable };
-    }
     const mapping: PublicErrorMapping | undefined = error.code ? config.mappings[error.code] : undefined;
     if (!mapping) {
       return { type: error.type, message: config.genericMessage(error), retryable: error.retryable };

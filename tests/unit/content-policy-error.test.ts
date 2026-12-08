@@ -7,7 +7,6 @@ import {
   classifyModelCallError,
   extractContentPolicyBlock,
   getGeneratedOutputWithContentPolicyHandling,
-  IncompleteGenerationError,
   isIncompleteGenerationError,
   modelCallError,
   modelStepError,
@@ -15,9 +14,7 @@ import {
   withContentPolicyAwareRetry,
   withContentPolicyErrorHandling,
 } from "../../src/lib/content-policy-error.ts";
-import { legacyWrapError } from "../../src/lib/legacy-mux-ai-error.ts";
 import { MuxAiError } from "../../src/lib/mux-ai-error.ts";
-import { withRetry } from "../../src/lib/retry.ts";
 
 function createApiCallError(responseBody: string) {
   return new APICallError({
@@ -54,6 +51,10 @@ function createNoObjectGeneratedError(finishReason: "content-filter" | "error" |
     finishReason,
   });
 }
+
+// The model call the helpers classify failures for. Google has its own provider rules.
+const CTX = { call: "analyze_video", provider: "google", model: "gemini-test" };
+const BLOCKED = { code: "content_policy_blocked", type: "content_policy_error", source: "asset", retryable: false };
 
 function captureThrown(operation: () => void): unknown {
   try {
@@ -140,11 +141,10 @@ describe("content policy errors", () => {
 
     await expect(withContentPolicyErrorHandling(async () => {
       throw error;
-    })).rejects.toMatchObject({
+    }, CTX)).rejects.toMatchObject({
+      ...BLOCKED,
       name: "FatalError",
-      publicType: "content_policy_error",
-      publicMessage: "The supplied content was blocked by a content policy (reason: PROHIBITED_CONTENT).",
-      retryable: false,
+      facts: { ...CTX, reason: "PROHIBITED_CONTENT" },
     });
   });
 
@@ -170,10 +170,7 @@ describe("content policy errors", () => {
       maxRetries: 3,
       baseDelay: 0,
       maxDelay: 0,
-    })).rejects.toMatchObject({
-      publicType: "content_policy_error",
-      retryable: false,
-    });
+    }, CTX)).rejects.toMatchObject(BLOCKED);
 
     expect(attempts).toBe(1);
   });
@@ -203,9 +200,8 @@ describe("content policy errors", () => {
     await expect(withContentPolicyAwareRetry(async () => {
       attempts++;
       throw error;
-    }, { maxRetries: 3, baseDelay: 0, maxDelay: 0 })).rejects.toMatchObject({
-      publicType: "content_policy_error",
-      retryable: false,
+    }, { maxRetries: 3, baseDelay: 0, maxDelay: 0 }, CTX)).rejects.toMatchObject({
+      ...BLOCKED,
       usage: { totalTokens: kind === "structured-output" ? 10 : 12 },
     });
     expect(attempts).toBe(1);
@@ -231,7 +227,7 @@ describe("content policy errors", () => {
       maxRetries: 1,
       baseDelay: 0,
       maxDelay: 0,
-    });
+    }, CTX);
 
     expect(result).toBe("generated");
     expect(attempts).toBe(2);
@@ -266,7 +262,7 @@ describe("content policy errors", () => {
       maxRetries: 1,
       baseDelay: 0,
       maxDelay: 0,
-    });
+    }, CTX);
 
     expect(response.output).toEqual({ result: "recovered" });
     expect(attempts).toBe(2);
@@ -275,10 +271,10 @@ describe("content policy errors", () => {
   it("preserves token usage when normalizing content policy errors", async () => {
     const normalizedError = await withContentPolicyErrorHandling(async () => {
       throw createNoObjectGeneratedError("content-filter");
-    }).catch(error => error);
+    }, CTX).catch(error => error);
 
     expect(normalizedError).toMatchObject({
-      publicType: "content_policy_error",
+      ...BLOCKED,
       usage: {
         inputTokens: 10,
         outputTokens: 0,
@@ -303,10 +299,10 @@ describe("content policy errors", () => {
           thoughtsTokenCount: 2,
         },
       }));
-    }).catch(error => error);
+    }, CTX).catch(error => error);
 
     expect(normalizedError).toMatchObject({
-      publicType: "content_policy_error",
+      ...BLOCKED,
       usage: {
         inputTokens: 100,
         outputTokens: 6,
@@ -341,12 +337,11 @@ describe("content policy errors", () => {
 
     const normalizedError = await withContentPolicyErrorHandling(async () => {
       throw retryError;
-    }).catch(error => error);
+    }, CTX).catch(error => error);
 
     expect(normalizedError).toMatchObject({
-      publicType: "content_policy_error",
-      publicMessage: "The supplied content was blocked by a content policy (reason: PROHIBITED_CONTENT).",
-      retryable: false,
+      ...BLOCKED,
+      facts: { ...CTX, reason: "PROHIBITED_CONTENT" },
       usage: {
         inputTokens: 100,
         outputTokens: 0,
@@ -376,14 +371,13 @@ describe("content policy errors", () => {
     };
 
     const normalizedError = captureThrown(() =>
-      getGeneratedOutputWithContentPolicyHandling(response),
+      getGeneratedOutputWithContentPolicyHandling(response, CTX),
     );
 
     expect(outputRead).toBe(false);
     expect(normalizedError).toMatchObject({
-      publicType: "content_policy_error",
-      publicMessage: "The supplied content was blocked by a content policy (reason: PROHIBITED_CONTENT).",
-      retryable: false,
+      ...BLOCKED,
+      facts: { ...CTX, reason: "PROHIBITED_CONTENT" },
       usage: response.usage,
     });
   });
@@ -400,16 +394,16 @@ describe("content policy errors", () => {
       },
     };
 
-    const error = captureThrown(() => getGeneratedOutputWithContentPolicyHandling(response));
+    const error = captureThrown(() => getGeneratedOutputWithContentPolicyHandling(response, CTX));
 
     expect(outputRead).toBe(false);
-    expect(error).toBeInstanceOf(IncompleteGenerationError);
     expect(isIncompleteGenerationError(error)).toBe(true);
     expect(error).toMatchObject({
       name: "FatalError",
-      publicType: "processing_error",
-      publicMessage: "The model reached its output limit before producing a complete response (finish reason: MAX_TOKENS).",
+      code: "model_output_truncated",
+      type: "processing_error",
       retryable: false,
+      facts: { ...CTX, finishReason: "length", rawFinishReason: "MAX_TOKENS" },
       finishReason: "length",
       rawFinishReason: "MAX_TOKENS",
       usage: response.usage,
@@ -421,66 +415,37 @@ describe("content policy errors", () => {
       finishReason: "error",
       rawFinishReason: "<script>alert(1)</script>",
       output: undefined,
-    }));
+    }, CTX));
 
     expect(error).toMatchObject({
-      publicMessage: "The model stopped before producing a complete response (finish reason: error).",
+      code: "model_output_incomplete",
       retryable: true,
       finishReason: "error",
-      rawFinishReason: undefined,
+      facts: { ...CTX, finishReason: "error" },
     });
+    expect(error).not.toHaveProperty("rawFinishReason");
+    expect((error as MuxAiError).facts).not.toHaveProperty("rawFinishReason");
   });
 
   it("returns structured output for a normal stop", () => {
     const output = getGeneratedOutputWithContentPolicyHandling({
       finishReason: "stop",
       output: { translation: "hola" },
-    });
+    }, CTX);
 
     expect(output).toEqual({ translation: "hola" });
-  });
-
-  it("preserves content policy metadata across a serialized workflow step boundary", () => {
-    const serializedError = {
-      __robots_error: true,
-      message: "The supplied content was blocked by a content policy (reason: PROHIBITED_CONTENT).",
-      publicMessage: "The supplied content was blocked by a content policy (reason: PROHIBITED_CONTENT).",
-      publicType: "content_policy_error",
-      retryable: false,
-    };
-
-    expect(captureThrown(() => legacyWrapError(serializedError, "Failed to analyze video content")))
-      .toBe(serializedError);
-  });
-
-  it("preserves serialized content policy errors through the retry wrapper", async () => {
-    const serializedError = {
-      __robots_error: true,
-      message: "The supplied content was blocked by a content policy (reason: PROHIBITED_CONTENT).",
-      publicMessage: "The supplied content was blocked by a content policy (reason: PROHIBITED_CONTENT).",
-      publicType: "content_policy_error",
-      retryable: false,
-    };
-
-    const errorAfterRetry = await withRetry(async () => {
-      throw serializedError;
-    }).catch(error => error);
-
-    expect(errorAfterRetry).toBe(serializedError);
-    expect(captureThrown(() => legacyWrapError(errorAfterRetry, "Failed to analyze video content")))
-      .toBe(serializedError);
   });
 
   it("preserves unrelated API failures", () => {
     const error = createApiCallError("upstream temporarily unavailable");
 
-    expect(() => rethrowContentPolicyError(error)).toThrow(error);
+    expect(() => rethrowContentPolicyError(error, CTX)).toThrow(error);
   });
 
   it("preserves unrelated object generation failures", () => {
     const error = createNoObjectGeneratedError("error");
 
-    expect(() => rethrowContentPolicyError(error)).toThrow(error);
+    expect(() => rethrowContentPolicyError(error, CTX)).toThrow(error);
   });
 
   it("preserves unrelated retry failures", () => {
@@ -491,7 +456,7 @@ describe("content policy errors", () => {
       errors: [apiError],
     });
 
-    expect(() => rethrowContentPolicyError(retryError)).toThrow(retryError);
+    expect(() => rethrowContentPolicyError(retryError, CTX)).toThrow(retryError);
   });
 });
 
@@ -569,8 +534,6 @@ describe("openAI's intermittent prompt flag", () => {
   });
 
   it("leaves every other failure as it was", () => {
-    // Unclassified callers get the raw error back, as before.
-    expect(APICallError.isInstance(thrownBy(() => rethrowContentPolicyError(openAIError(400, flagMessage))))).toBe(true);
     // Another provider, another OpenAI 400 and another status are not the flag.
     expect(APICallError.isInstance(thrownBy(() => rethrowContentPolicyError(openAIError(400, flagMessage), { ...context, provider: "anthropic" })))).toBe(true);
     expect(APICallError.isInstance(thrownBy(() => rethrowContentPolicyError(openAIError(400, "Invalid prompt: too long"), context)))).toBe(true);

@@ -85,12 +85,6 @@ beforeEach(() => {
 describe("hasBurnedInCaptions classified errors", () => {
   const modelFacts = { call: "detect_burned_in_captions", provider: "openai", model: "test-model", assetId: "asset-123" };
 
-  it("opts in to classified errors from the asset helper", async () => {
-    await expect(hasBurnedInCaptions("asset-123")).resolves.toMatchObject({ hasBurnedInCaptions: true });
-
-    expect(vi.mocked(getPlaybackIdForAsset).mock.calls[0][3]).toEqual({ classifiedErrors: true });
-  });
-
   it("codes a scope that starts after the video ends as invalid_scope (no_video)", async () => {
     vi.mocked(getVideoTrackDurationSecondsFromAsset).mockReturnValue(60);
 
@@ -102,12 +96,12 @@ describe("hasBurnedInCaptions classified errors", () => {
     expect(generateText).not.toHaveBeenCalled();
   });
 
-  it("downloads the storyboard with classified errors in base64 mode", async () => {
+  it("downloads the storyboard in base64 mode, naming the call", async () => {
     vi.mocked(downloadImageAsBase64).mockResolvedValue({ base64Data: "data:image/jpeg;base64,AAAA" } as any);
 
     await hasBurnedInCaptions("asset-123", { imageSubmissionMode: "base64" });
 
-    expect(downloadImageAsBase64).toHaveBeenCalledWith("https://image.example/storyboard.jpg", undefined, { classifiedErrors: true, call: "fetch_storyboard" });
+    expect(downloadImageAsBase64).toHaveBeenCalledWith("https://image.example/storyboard.jpg", undefined, { call: "fetch_storyboard" });
     expect(vi.mocked(generateText).mock.calls[0][0].messages![0].content[1]).toEqual({ type: "image", image: "data:image/jpeg;base64,AAAA" });
   });
 

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { classifiedErrorOf, isWorkflowControlFlowError, throwIfWorkflowControlFlow } from "../../src/lib/error-guards.ts";
-import { LegacyMuxAiError } from "../../src/lib/legacy-mux-ai-error.ts";
 import { MuxAiError, wrapError } from "../../src/lib/mux-ai-error.ts";
 import { getErrorTokenUsage, rethrowWithTokenUsage } from "../../src/lib/token-usage.ts";
 
@@ -46,13 +45,6 @@ describe("classifiedErrorOf", () => {
     const failure = transientFailure();
     const nested = Object.assign(new Error("outer"), { cause: Object.assign(new Error("middle"), { cause: failure }) });
     expect(classifiedErrorOf(nested)).toBe(failure);
-  });
-
-  it("stops at a legacy error: returns the SDK's (classified) one itself, and nothing for one that isn't classified", () => {
-    const sdkLegacy = new LegacyMuxAiError("Unable to summarize.", { type: "processing_error", cause: transientFailure() });
-    expect(classifiedErrorOf(sdkLegacy)).toBe(sdkLegacy);
-    const consumerLegacy = Object.assign(new Error("Unable to render."), { __robots_error: true, publicMessage: "Unable to render.", cause: transientFailure() });
-    expect(classifiedErrorOf(consumerLegacy)).toBeUndefined();
   });
 
   it("returns undefined with no classified error in the chain, a cycle, a chain past its depth, or a non-object", () => {
@@ -156,9 +148,8 @@ describe("throwIfWorkflowControlFlow", () => {
     }
   });
 
-  it("returns for ordinary, classified, legacy and wrapped errors and for non-errors", () => {
-    const legacy = new LegacyMuxAiError("Something went wrong.", { type: "processing_error" });
-    for (const value of [new Error("boom"), transientFailure(), retriesExhausted(transientFailure()), legacy, "ReplayDivergenceError", undefined, null]) {
+  it("returns for ordinary, classified and wrapped errors and for non-errors", () => {
+    for (const value of [new Error("boom"), transientFailure(), retriesExhausted(transientFailure()), "ReplayDivergenceError", undefined, null]) {
       expect(throwIfWorkflowControlFlow(value)).toBeUndefined();
     }
   });

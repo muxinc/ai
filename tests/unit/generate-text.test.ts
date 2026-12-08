@@ -867,13 +867,12 @@ describe("selectGenerateTextShotFrames", () => {
     expect(selected.map(shot => shot.imageUrl)).toEqual(["ok"]);
   });
 
-  it("opts in to classified errors from the asset and transcript helpers", async () => {
+  it("requires the transcript", async () => {
     queueGenerations(["hello"]);
 
     await generateText("asset-123", { artifacts: [{ key: "post" }] });
 
-    expect(vi.mocked(getPlaybackIdForAsset).mock.calls[0][3]).toEqual({ classifiedErrors: true });
-    expect(vi.mocked(fetchTranscriptForAsset).mock.calls[0][2]).toMatchObject({ required: true, classifiedErrors: true });
+    expect(vi.mocked(fetchTranscriptForAsset).mock.calls[0][2]).toMatchObject({ required: true });
   });
 
   it("codes a signed asset without signing keys as signing_credentials_missing", async () => {

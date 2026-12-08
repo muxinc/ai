@@ -1,4 +1,3 @@
-import type { ClassifiedErrorsOption } from "./mux-ai-error.ts";
 import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
 
 // Failures resolving a model provider and model before any call is made: the provider's
@@ -53,14 +52,4 @@ export function modelRetiredError(
       inputs: ["model"],
     },
   });
-}
-
-/**
- * The error to throw for a provider configuration failure on a path that may not have
- * opted in. Embeddings haven't moved onto classified errors, so without the opt-in the
- * failure stays a plain `Error` with the same message, which the step runner retries,
- * as before (see "Shared helpers opt in per workflow" in docs/ERRORS.md).
- */
-export function providerConfigError(error: MuxAiError, { classifiedErrors }: ClassifiedErrorsOption): Error {
-  return classifiedErrors ? error : new Error(error.message);
 }

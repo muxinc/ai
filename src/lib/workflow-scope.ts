@@ -1,7 +1,6 @@
 import type { WorkflowScope } from "../types.ts";
 
-import { LegacyMuxAiError } from "./legacy-mux-ai-error.ts";
-import type { ClassifiedErrorsOption, MuxAiErrorFacts } from "./mux-ai-error.ts";
+import type { MuxAiErrorFacts } from "./mux-ai-error.ts";
 import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
 
 /** A workflow scope with both asset-relative boundaries resolved. */
@@ -20,8 +19,8 @@ export function hasWorkflowScopeBoundaries(
 }
 
 /** Options for {@link resolveWorkflowScope}. */
-export interface ResolveWorkflowScopeOptions extends ClassifiedErrorsOption {
-  /** Named in a classified `asset_duration_unavailable` error. */
+export interface ResolveWorkflowScopeOptions {
+  /** Named in an `asset_duration_unavailable` error. */
   assetId?: string;
 }
 
@@ -49,58 +48,38 @@ export function resolveWorkflowScope(
   assetDurationSeconds: number | undefined,
   options: ResolveWorkflowScopeOptions = {},
 ): ResolvedWorkflowScope {
-  const classified = options.classifiedErrors === true;
   if (
     assetDurationSeconds === undefined ||
     !Number.isFinite(assetDurationSeconds) ||
     assetDurationSeconds <= 0
   ) {
-    if (classified) {
-      throw new MuxAiError("Asset has no valid duration.", {
-        code: MUX_AI_ERROR_CODES.ASSET_DURATION_UNAVAILABLE,
-        type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
-        source: MUX_AI_ERROR_SOURCES.ASSET,
-        facts: { ...(options.assetId && { assetId: options.assetId }) },
-      });
-    }
-    throw new LegacyMuxAiError("Asset has no valid duration.", { type: "validation_error" });
+    throw new MuxAiError("Asset has no valid duration.", {
+      code: MUX_AI_ERROR_CODES.ASSET_DURATION_UNAVAILABLE,
+      type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
+      source: MUX_AI_ERROR_SOURCES.ASSET,
+      facts: { ...(options.assetId && { assetId: options.assetId }) },
+    });
   }
 
   const startTime = scope?.startTime ?? 0;
   const endTime = scope?.endTime ?? assetDurationSeconds;
 
   if (!Number.isFinite(startTime) || startTime < 0) {
-    const message = `scope.startTime must be a finite, non-negative number (received ${startTime}).`;
-    if (classified) {
-      throw invalidScopeError(message, { reason: "invalid_start_time", received: boundFact(startTime) }, ["scope.startTime"]);
-    }
-    throw new LegacyMuxAiError(message, { type: "validation_error" });
+    throw invalidScopeError(`scope.startTime must be a finite, non-negative number (received ${startTime}).`, { reason: "invalid_start_time", received: boundFact(startTime) }, ["scope.startTime"]);
   }
 
   if (!Number.isFinite(endTime) || endTime < 0) {
-    const message = `scope.endTime must be a finite, non-negative number (received ${endTime}).`;
-    if (classified) {
-      throw invalidScopeError(message, { reason: "invalid_end_time", received: boundFact(endTime) }, ["scope.endTime"]);
-    }
-    throw new LegacyMuxAiError(message, { type: "validation_error" });
+    throw invalidScopeError(`scope.endTime must be a finite, non-negative number (received ${endTime}).`, { reason: "invalid_end_time", received: boundFact(endTime) }, ["scope.endTime"]);
   }
 
   if (endTime > assetDurationSeconds) {
-    const message = `scope.endTime (${endTime}) cannot exceed the asset duration (${assetDurationSeconds}).`;
-    if (classified) {
-      throw invalidScopeError(message, { reason: "exceeds_duration", endTime, assetDurationSeconds }, ["scope.endTime"]);
-    }
-    throw new LegacyMuxAiError(message, { type: "validation_error" });
+    throw invalidScopeError(`scope.endTime (${endTime}) cannot exceed the asset duration (${assetDurationSeconds}).`, { reason: "exceeds_duration", endTime, assetDurationSeconds }, ["scope.endTime"]);
   }
 
   if (startTime >= endTime) {
-    const message = `scope.startTime (${startTime}) must be less than scope.endTime (${endTime}).`;
-    if (classified) {
-      // An omitted end defaults to the asset's end, so only the bounds the caller set are blamed.
-      const inputs = scope?.endTime === undefined ? ["scope.startTime"] : ["scope.startTime", "scope.endTime"];
-      throw invalidScopeError(message, { reason: "empty_range", startTime, endTime }, inputs);
-    }
-    throw new LegacyMuxAiError(message, { type: "validation_error" });
+    // An omitted end defaults to the asset's end, so only the bounds the caller set are blamed.
+    const inputs = scope?.endTime === undefined ? ["scope.startTime"] : ["scope.startTime", "scope.endTime"];
+    throw invalidScopeError(`scope.startTime (${startTime}) must be less than scope.endTime (${endTime}).`, { reason: "empty_range", startTime, endTime }, inputs);
   }
 
   return { startTime, endTime };
@@ -135,17 +114,12 @@ export function resolveRenderableVideoScope(
   };
 
   if (renderableScope.startTime >= renderableScope.endTime) {
-    if (options.classifiedErrors) {
-      // Only a scope reaches here, and it starts at or after the end of the video track.
-      throw invalidScopeError(
-        "The requested scope does not include any renderable video.",
-        { reason: "no_video", startTime: resolvedScope.startTime, endTime: resolvedScope.endTime, videoEndTime: renderableEndTime },
-        ["scope"],
-      );
-    }
-    throw new LegacyMuxAiError("The requested scope does not include any renderable video.", {
-      type: "validation_error",
-    });
+    // Only a scope reaches here, and it starts at or after the end of the video track.
+    throw invalidScopeError(
+      "The requested scope does not include any renderable video.",
+      { reason: "no_video", startTime: resolvedScope.startTime, endTime: resolvedScope.endTime, videoEndTime: renderableEndTime },
+      ["scope"],
+    );
   }
 
   return renderableScope;

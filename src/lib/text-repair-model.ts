@@ -2,7 +2,7 @@ import { generateText, jsonSchema, NoObjectGeneratedError, Output } from "ai";
 
 import type { TokenUsage } from "../types.ts";
 
-import { getGeneratedOutputWithContentPolicyHandling, IncompleteGenerationError, incompleteGenerationError, withContentPolicyErrorHandling } from "./content-policy-error.ts";
+import { getGeneratedOutputWithContentPolicyHandling, incompleteGenerationError, withContentPolicyErrorHandling } from "./content-policy-error.ts";
 import type { ModelCallContext } from "./content-policy-error.ts";
 import { recordModelCallFailure } from "./model-call-diagnostics.ts";
 import { CANARY_TRIPWIRE, NON_DISCLOSURE_CONSTRAINT, promptDedent } from "./prompt-fragments.ts";
@@ -22,8 +22,8 @@ export interface TextRepairModelOptions {
   /** Timeout for each call, in milliseconds (default: 30,000). */
   timeoutMs?: number;
   /**
-   * Which model call this repair belongs to. Passing one opts its failures into classified
-   * errors (see `ModelCallContext`); without one, they fail as before classification.
+   * Which model call this repair belongs to, recorded as facts on its classified errors
+   * (see `ModelCallContext`). Defaults to `repair_text` with the model's provider and id.
    */
   context?: ModelCallContext;
 }
@@ -38,6 +38,9 @@ export interface TextRepairModelOptions {
  * itself so callers can choose their own orchestration and usage persistence.
  */
 export function createTextRepairGenerator(options: TextRepairModelOptions) {
+  const provider = typeof options.model === "object" ? options.model.provider : "gateway";
+  const modelId = typeof options.model === "object" ? options.model.modelId : options.model;
+  const context: ModelCallContext = options.context ?? { call: "repair_text", provider, model: modelId };
   return async (plan: RepairPlan): Promise<RepairCall<TokenUsage>> => {
     let usage: TokenUsage | undefined;
     const started = Date.now();
@@ -68,9 +71,9 @@ export function createTextRepairGenerator(options: TextRepairModelOptions) {
         onStepFinish: (step) => {
           usage = getErrorTokenUsage(step);
         },
-      }), options.context);
+      }), context);
       usage = getErrorTokenUsage(response);
-      const output = getGeneratedOutputWithContentPolicyHandling(response, options.context);
+      const output = getGeneratedOutputWithContentPolicyHandling(response, context);
       // The helper already throws for non-stop finishes. Keep the missing-output
       // guard for custom/model implementations that return no object on stop.
       if (!output) {
@@ -81,14 +84,12 @@ export function createTextRepairGenerator(options: TextRepairModelOptions) {
       // Output.object can throw before generateText returns on a non-empty,
       // non-stop response. Preserve that finish metadata too.
       const cause = NoObjectGeneratedError.isInstance(error) && error.finishReason && error.finishReason !== "stop" ?
-          (options.context ?
-              incompleteGenerationError(error.finishReason, undefined, getErrorTokenUsage(error), options.context) :
-              new IncompleteGenerationError(error.finishReason, undefined, getErrorTokenUsage(error))) :
+          incompleteGenerationError(error.finishReason, undefined, getErrorTokenUsage(error), context) :
         error;
       recordModelCallFailure(cause, {
         phase: "length_repair",
-        provider: typeof options.model === "object" ? options.model.provider : "gateway",
-        modelId: typeof options.model === "object" ? options.model.modelId : options.model,
+        provider,
+        modelId,
         maxOutputTokens,
       }, usage ?? getErrorTokenUsage(cause));
       return { usage: usage ?? getErrorTokenUsage(cause), elapsedMs: Date.now() - started, error: cause instanceof Error ? cause.message : String(cause), errorCause: cause };

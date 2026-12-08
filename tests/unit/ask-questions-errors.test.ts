@@ -98,11 +98,10 @@ describe("askQuestions classified errors", () => {
   const modelFacts = { call: "answer_questions", provider: "openai", model: "test-model", assetId: "asset-123" };
   const QUESTION = [{ question: "Are glasses shown?" }];
 
-  it("opts in to classified errors from the asset and transcript helpers", async () => {
+  it("fetches the transcript without requiring it", async () => {
     await askQuestions("asset-123", QUESTION);
 
-    expect(vi.mocked(getPlaybackIdForAsset).mock.calls[0][3]).toEqual({ classifiedErrors: true });
-    expect(vi.mocked(fetchTranscriptForAsset).mock.calls[0][2]).toMatchObject({ required: false, classifiedErrors: true });
+    expect(vi.mocked(fetchTranscriptForAsset).mock.calls[0][2]).toMatchObject({ required: false });
   });
 
   it.each([
@@ -164,10 +163,10 @@ describe("askQuestions classified errors", () => {
     expect(generateText).not.toHaveBeenCalled();
   });
 
-  it("downloads the storyboard with classified errors", async () => {
+  it("downloads the storyboard, naming the call", async () => {
     await askQuestions("asset-123", QUESTION);
 
-    expect(downloadImageAsBase64).toHaveBeenCalledWith("https://image.example/storyboard.jpg", undefined, { classifiedErrors: true, call: "fetch_storyboard" });
+    expect(downloadImageAsBase64).toHaveBeenCalledWith("https://image.example/storyboard.jpg", undefined, { call: "fetch_storyboard" });
   });
 
   it("passes a classified storyboard download failure through", async () => {

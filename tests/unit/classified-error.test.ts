@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { LegacyMuxAiError } from "../../src/lib/legacy-mux-ai-error.ts";
 import type { ClassifiedErrorInit, ErrorCatalogEntry, SerializedClassification } from "../../src/lib/mux-ai-error.ts";
 import { classificationInit, ClassifiedError, MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError, restoreClassification, serializeClassification } from "../../src/lib/mux-ai-error.ts";
 import { createPublicErrorView, MUX_AI_ERROR_PUBLIC_MAPPINGS, toPublicError } from "../../src/lib/public-error.ts";
@@ -68,8 +67,5 @@ describe("classifiedError as a shared base", () => {
     expect(view(sdkError)).toMatchObject({ type: "processing_error", code: "model_output_invalid", retryable: false, facts: { assetId: "abc" } });
     expect(view(new MuxAiError("x", { code: MUX_AI_ERROR_CODES.SIGNING_CREDENTIALS_MISSING, type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL })))
       .toEqual({ type: "server_error", message: "The job failed.", retryable: false });
-    // A module not yet on the model: its message is end-user text, shown as before.
-    expect(view(new LegacyMuxAiError("The transcript is empty.", { type: "validation_error" })))
-      .toEqual({ type: "validation_error", message: "The transcript is empty.", retryable: false });
   });
 });

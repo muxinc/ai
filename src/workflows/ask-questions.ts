@@ -782,7 +782,7 @@ async function analyzeQuestions({
   let prompt = userPrompt;
   if (storyboard) {
     const { url, frames, downloadOptions } = storyboard;
-    const { buffer, contentType } = await downloadImageAsBase64(url, downloadOptions, { classifiedErrors: true, call: "fetch_storyboard" });
+    const { buffer, contentType } = await downloadImageAsBase64(url, downloadOptions, { call: "fetch_storyboard" });
     try {
       image = { data: await labelStoryboardFrames(buffer, frames), mediaType: "image/jpeg" };
       prompt = `${renderStoryboardFramesSection(frames)}\n\n${userPrompt}`;
@@ -1012,7 +1012,7 @@ async function askQuestionsInternal(
     provider: provider as SupportedProvider,
   });
   // Fetch asset data and playback ID from Mux
-  const { asset: assetData, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options?.assetSnapshot, { classifiedErrors: true });
+  const { asset: assetData, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options?.assetSnapshot);
 
   const assetDurationSeconds = getAssetDurationSecondsFromAsset(assetData);
   const isAudioOnly = isAudioOnlyAsset(assetData);
@@ -1023,10 +1023,10 @@ async function askQuestionsInternal(
         effectiveScope,
         assetDurationSeconds,
         getVideoTrackDurationSecondsFromAsset(assetData),
-        { classifiedErrors: true, assetId },
+        { assetId },
       );
   if (isAudioOnly && effectiveScope) {
-    resolveWorkflowScope(effectiveScope, assetDurationSeconds, { classifiedErrors: true, assetId });
+    resolveWorkflowScope(effectiveScope, assetDurationSeconds, { assetId });
   }
 
   if (isAudioOnly && !includeTranscript) {
@@ -1053,7 +1053,6 @@ async function askQuestionsInternal(
           credentials,
           required: isAudioOnly,
           scope: effectiveScope,
-          classifiedErrors: true,
         }) :
       undefined;
   const transcriptVtt = transcriptResult?.transcriptText ?? "";

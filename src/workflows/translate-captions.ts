@@ -1231,7 +1231,7 @@ async function uploadVttToS3({
     key: vttKey,
     body: translatedVtt,
     contentType: "text/vtt",
-  }, storageAdapter, { classifiedErrors: true });
+  }, storageAdapter);
 
   return createPresignedGetUrlWithStorageAdapter({
     accessKeyId: s3AccessKeyId,
@@ -1288,7 +1288,7 @@ async function translateCaptionsInternal<P extends SupportedProvider = Supported
   const neverTranslateTerms = neverTranslateOption ?
       validateNeverTranslateTerms(neverTranslateOption) :
       [];
-  const trackPassthrough = validateTrackPassthrough(providedTrackPassthrough, { classifiedErrors: true }) ?? buildMuxAiTrackPassthrough("translate-captions");
+  const trackPassthrough = validateTrackPassthrough(providedTrackPassthrough) ?? buildMuxAiTrackPassthrough("translate-captions");
 
   // S3 configuration
   const s3Endpoint = providedS3Endpoint ?? env.S3_ENDPOINT;
@@ -1318,7 +1318,7 @@ async function translateCaptionsInternal<P extends SupportedProvider = Supported
   }
 
   // Fetch asset data and playback ID from Mux
-  const { asset: assetData, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options.assetSnapshot, { classifiedErrors: true });
+  const { asset: assetData, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options.assetSnapshot);
   const assetDurationSeconds = getAssetDurationSecondsFromAsset(assetData);
 
   // Resolve signing context for signed playback IDs
@@ -1374,7 +1374,7 @@ async function translateCaptionsInternal<P extends SupportedProvider = Supported
 
   let vttContent: string;
   try {
-    vttContent = await fetchVttFromMux(vttUrl, { classifiedErrors: true });
+    vttContent = await fetchVttFromMux(vttUrl);
   } catch (error) {
     wrapError(error, "Failed to fetch VTT content", { assetId, trackId });
   }
@@ -1501,7 +1501,6 @@ async function translateCaptionsInternal<P extends SupportedProvider = Supported
           presignedUrl,
           passthrough: trackPassthrough,
           credentials,
-          classifiedErrors: true,
         });
       } catch (error) {
         // Only the asset fetch before any delete throws; create failures come back as outcomes.
@@ -1522,7 +1521,7 @@ async function translateCaptionsInternal<P extends SupportedProvider = Supported
         if (outcome.kind === "blocked") {
           throw trackReplacementBlockedError(outcome, { message: `${outcome.reason}${deletedNote}`, facts: { ...trackTargetFacts(outputTrack), ...facts } });
         }
-        // Classified inside the step (we opted in); add what this workflow knows.
+        // Classified inside the step; add what this workflow knows.
         const failure = trackWriteFailure(outcome);
         Object.assign(failure, { facts: { ...facts, ...failure.facts } });
         failure.message = `Failed to add translated track to Mux asset: ${failure.message}.${deletedNote}`;

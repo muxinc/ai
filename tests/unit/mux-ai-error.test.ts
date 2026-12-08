@@ -1,8 +1,6 @@
-import { WORKFLOW_DESERIALIZE } from "@workflow/serde";
 import { describe, expect, it, vi } from "vitest";
 
 import { dependencyError } from "../../src/lib/dependency-error.ts";
-import { isLegacyMuxAiError, LegacyMuxAiError, legacyWrapError } from "../../src/lib/legacy-mux-ai-error.ts";
 import { assertNever, internalError, MUX_AI_ERROR_CATALOG, MUX_AI_ERROR_TYPE_VALUES, MuxAiError, stripUrlQueries, wrapError } from "../../src/lib/mux-ai-error.ts";
 
 function thrown(fn: () => unknown): unknown {
@@ -90,17 +88,6 @@ describe("muxAiError", () => {
 
     expect(missing).toEqual([]);
   });
-
-  it("revives a legacy error from its serialized shape", () => {
-    const revived = (LegacyMuxAiError as unknown as Record<symbol, (value: unknown) => MuxAiError>)[WORKFLOW_DESERIALIZE]({
-      message: "No caption track found.",
-      publicType: "validation_error",
-      retryable: false,
-    });
-
-    expect(revived).toBeInstanceOf(LegacyMuxAiError);
-    expect(revived).toMatchObject({ publicMessage: "No caption track found.", publicType: "validation_error", type: "validation_error", source: "request", retryable: false });
-  });
 });
 
 describe("dependencyError", () => {
@@ -115,54 +102,7 @@ describe("dependencyError", () => {
   });
 });
 
-describe("legacyMuxAiError", () => {
-  it("keeps the pre-classification fields and is never step-retried", () => {
-    const error = new LegacyMuxAiError("The transcript is empty.", { type: "validation_error" });
-
-    expect(error).toMatchObject({
-      __robots_error: true,
-      publicType: "validation_error",
-      publicMessage: "The transcript is empty.",
-      message: "The transcript is empty.",
-      retryable: false,
-      transient: false,
-      name: "FatalError",
-    });
-    expect(error.code).toBeUndefined();
-    expect(MuxAiError.is(error)).toBe(true);
-    expect(isLegacyMuxAiError(error)).toBe(true);
-  });
-
-  it("defaults to a non-retryable processing error, even when classified as upstream would be", () => {
-    expect(new LegacyMuxAiError("Failed.")).toMatchObject({ publicType: "processing_error", type: "processing_error", retryable: false, transient: false });
-    expect(new LegacyMuxAiError("Try again.", { type: "timeout_error", retryable: true })).toMatchObject({ retryable: true, transient: false, name: "FatalError" });
-  });
-
-  it("is told apart from classified errors by its fields, including a revived plain object", () => {
-    expect(isLegacyMuxAiError({ __robots_error: true, publicMessage: "x", publicType: "processing_error", retryable: false })).toBe(true);
-    expect(isLegacyMuxAiError(new MuxAiError("x", { type: "server_error", source: "internal" }))).toBe(false);
-    expect(isLegacyMuxAiError(new Error("x"))).toBe(false);
-  });
-});
-
-describe("legacyWrapError", () => {
-  it("passes SDK errors through and wraps anything else in a plain, step-retried Error", () => {
-    const legacy = new LegacyMuxAiError("The transcript is empty.", { type: "validation_error" });
-    expect(thrown(() => legacyWrapError(legacy, "Failed"))).toBe(legacy);
-
-    const error = thrown(() => legacyWrapError(new Error("boom"), "Failed to parse output")) as Error;
-    expect(MuxAiError.is(error)).toBe(false);
-    expect(error).toMatchObject({ name: "Error", message: "Failed to parse output: boom" });
-  });
-});
-
 describe("wrapError", () => {
-  it("passes a legacy error through unchanged", () => {
-    const legacy = new LegacyMuxAiError("The transcript is empty.", { type: "validation_error" });
-
-    expect(thrown(() => wrapError(legacy, "Failed to summarize"))).toBe(legacy);
-  });
-
   it("passes a classified error through, merging facts with its own winning", () => {
     const original = new MuxAiError("Mux returned 404", { type: "validation_error", source: "asset", facts: { call: "fetch_vtt", status: 404 } });
 

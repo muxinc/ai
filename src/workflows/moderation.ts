@@ -569,7 +569,7 @@ async function moderateImageWithOpenAI(entry: {
 }
 
 /** Thumbnails are Mux images, so a base64 download failure is Mux Video's. */
-const THUMBNAIL_DOWNLOAD_ERRORS: ImageDownloadErrorOptions = { classifiedErrors: true, call: "fetch_thumbnail" };
+const THUMBNAIL_DOWNLOAD_ERRORS: ImageDownloadErrorOptions = { call: "fetch_thumbnail" };
 
 async function requestOpenAIModeration(
   images: Array<{ url: string; time: number }>,
@@ -1497,7 +1497,7 @@ async function getModerationScoresInternal(
     });
   }
   // Fetch asset data and playback ID from Mux via helper
-  const { asset, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options.assetSnapshot, { classifiedErrors: true });
+  const { asset, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options.assetSnapshot);
   const videoTrackDurationSeconds = getVideoTrackDurationSecondsFromAsset(asset);
   const assetDurationSeconds = getAssetDurationSecondsFromAsset(asset);
   // Use the shorter of video-track and asset duration so thumbnail timestamps never
@@ -1513,7 +1513,7 @@ async function getModerationScoresInternal(
     scope :
     undefined;
   const resolvedScope = effectiveScope ?
-      resolveWorkflowScope(effectiveScope, assetDurationSeconds, { classifiedErrors: true, assetId }) :
+      resolveWorkflowScope(effectiveScope, assetDurationSeconds, { assetId }) :
     undefined;
   const isAudioOnly = isAudioOnlyAsset(asset);
   // Scope boundaries are asset-relative, but video thumbnails must stay within
@@ -1626,7 +1626,6 @@ async function getModerationScoresInternal(
     const { transcriptText, emptyReason } = await fetchTranscriptDataForUrl(transcriptUrl, {
       cleanTranscript: false,
       scope: effectiveScope,
-      classifiedErrors: true,
     });
 
     if (emptyReason) {

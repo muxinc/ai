@@ -629,7 +629,7 @@ async function uploadEditedVttToS3({
     key: vttKey,
     body: editedVtt,
     contentType: "text/vtt",
-  }, storageAdapter, { classifiedErrors: true });
+  }, storageAdapter);
 
   return createPresignedGetUrlWithStorageAdapter({
     accessKeyId: s3AccessKeyId,
@@ -814,7 +814,7 @@ async function editCaptionsInternal<P extends SupportedProvider = SupportedProvi
       ["trackName", "replaceExistingTracks"],
     );
   }
-  const trackPassthrough = validateTrackPassthrough(providedTrackPassthrough, { classifiedErrors: true }) ?? buildMuxAiTrackPassthrough("edit-captions");
+  const trackPassthrough = validateTrackPassthrough(providedTrackPassthrough) ?? buildMuxAiTrackPassthrough("edit-captions");
 
   const deleteOriginal = deleteOriginalTrack !== false;
   const uploadToMux = uploadToMuxOption !== false; // Default to true
@@ -845,7 +845,7 @@ async function editCaptionsInternal<P extends SupportedProvider = SupportedProvi
   }
 
   // Fetch asset data and playback ID from Mux
-  const { asset: assetData, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options.assetSnapshot, { classifiedErrors: true });
+  const { asset: assetData, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options.assetSnapshot);
   const assetDurationSeconds = getAssetDurationSecondsFromAsset(assetData);
 
   // Resolve signing context for signed playback IDs
@@ -900,7 +900,7 @@ async function editCaptionsInternal<P extends SupportedProvider = SupportedProvi
 
   let vttContent: string;
   try {
-    vttContent = await fetchVttFromMux(vttUrl, { classifiedErrors: true });
+    vttContent = await fetchVttFromMux(vttUrl);
   } catch (error) {
     wrapError(error, "Failed to fetch VTT content", { assetId, trackId });
   }
@@ -1066,7 +1066,6 @@ async function editCaptionsInternal<P extends SupportedProvider = SupportedProvi
           closedCaptions: sourceTrack.closed_captions,
           passthrough: trackPassthrough,
           credentials,
-          classifiedErrors: true,
         });
       } catch (error) {
         // Only the asset fetch before any delete throws; create failures come back as outcomes.
@@ -1110,7 +1109,7 @@ async function editCaptionsInternal<P extends SupportedProvider = SupportedProvi
         if (outcome.kind === "blocked") {
           throw trackReplacementBlockedError(outcome, { message: `${outcome.reason}${restoreNote}`, facts: { ...trackTargetFacts(outputTrack), ...facts } });
         }
-        // Classified inside the step (we opted in); add what this workflow knows.
+        // Classified inside the step; add what this workflow knows.
         const failure = trackWriteFailure(outcome);
         Object.assign(failure, { facts: { ...facts, ...failure.facts } });
         failure.message = `Failed to add edited track to Mux asset: ${failure.message}.${restoreNote}`;

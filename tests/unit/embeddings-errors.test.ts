@@ -67,13 +67,10 @@ beforeEach(() => {
 describe("generateEmbeddings classified errors", () => {
   const modelFacts = { call: "generate_embedding", provider: "openai", model: "text-embedding-3-small", assetId: "asset-123" };
 
-  it("opts in to classified errors from the shared helpers", async () => {
+  it("requires the transcript", async () => {
     await generateEmbeddings("asset-123", { scope: { startTime: 10 } });
 
-    expect(vi.mocked(resolveEmbeddingModelConfig).mock.calls[0][1]).toEqual({ classifiedErrors: true });
-    expect(vi.mocked(getPlaybackIdForAsset).mock.calls[0][3]).toEqual({ classifiedErrors: true });
-    expect(vi.mocked(fetchTranscriptForAsset).mock.calls[0][2]).toMatchObject({ required: true, classifiedErrors: true });
-    expect(vi.mocked(createEmbeddingModelFromConfig).mock.calls[0][3]).toEqual({ classifiedErrors: true });
+    expect(vi.mocked(fetchTranscriptForAsset).mock.calls[0][2]).toMatchObject({ required: true });
   });
 
   it("codes a scope that starts after the asset ends as invalid_scope", async () => {

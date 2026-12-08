@@ -8,17 +8,15 @@ import { FatalError } from "@workflow/errors";
 import { build, transform } from "esbuild";
 import { describe, expect, it } from "vitest";
 
-import type { IncompleteGenerationError, isIncompleteGenerationError } from "../../src/lib/content-policy-error.ts";
+import type { incompleteGenerationError, isIncompleteGenerationError } from "../../src/lib/content-policy-error.ts";
 import { classifiedErrorOf } from "../../src/lib/error-guards.ts";
-import type { LegacyMuxAiError } from "../../src/lib/legacy-mux-ai-error.ts";
 import type { MuxAiError } from "../../src/lib/mux-ai-error.ts";
 
 async function loadErrors(mode: "step" | "workflow") {
   const bundled = await build({
     stdin: {
       contents: `export { MuxAiError } from "./src/lib/mux-ai-error.ts";
-        export { LegacyMuxAiError } from "./src/lib/legacy-mux-ai-error.ts";
-        export { IncompleteGenerationError, isIncompleteGenerationError } from "./src/lib/content-policy-error.ts";`,
+        export { incompleteGenerationError, isIncompleteGenerationError } from "./src/lib/content-policy-error.ts";`,
       resolveDir: fileURLToPath(new URL("../..", import.meta.url)),
       sourcefile: "workflow-errors.ts",
     },
@@ -60,9 +58,8 @@ async function loadErrors(mode: "step" | "workflow") {
   return {
     global: runInNewContext("globalThis", context),
     ...module.exports as {
-      LegacyMuxAiError: typeof LegacyMuxAiError;
       MuxAiError: typeof MuxAiError;
-      IncompleteGenerationError: typeof IncompleteGenerationError;
+      incompleteGenerationError: typeof incompleteGenerationError;
       isIncompleteGenerationError: typeof isIncompleteGenerationError;
     },
   };
@@ -72,7 +69,8 @@ describe("sDK errors across Workflow step boundaries", () => {
   it("preserves incomplete-generation metadata through the compiler and real serializer", async () => {
     const [step, workflow] = await Promise.all([loadErrors("step"), loadErrors("workflow")]);
     const usage = { inputTokens: 100, outputTokens: 1024, totalTokens: 1124, cachedInputTokens: 20 };
-    const error = new step.IncompleteGenerationError("length", "MAX_TOKENS", usage);
+    const context = { call: "translate_vtt", provider: "openai", model: "test-model" };
+    const error = step.incompleteGenerationError("length", "MAX_TOKENS", usage, context);
     error.diagnostics = { phase: "length_repair", provider: "openai", modelId: "test-model", maxOutputTokens: 1024 };
     Object.defineProperty(error, "cause", { value: { prompt: "private source", headers: { authorization: "secret" } } });
 
@@ -80,11 +78,11 @@ describe("sDK errors across Workflow step boundaries", () => {
     const restored = await hydrateStepError(bytes, "wrun_offline", undefined, workflow.global);
     expect(workflow.isIncompleteGenerationError(restored)).toBe(true);
     expect(restored).toMatchObject({
-      __robots_error: true,
       name: "FatalError",
-      publicType: "processing_error",
-      publicMessage: error.publicMessage,
+      code: "model_output_truncated",
+      type: "processing_error",
       retryable: false,
+      facts: { ...context, finishReason: "length", rawFinishReason: "MAX_TOKENS" },
       finishReason: "length",
       rawFinishReason: "MAX_TOKENS",
       usage,
@@ -118,24 +116,6 @@ describe("sDK errors across Workflow step boundaries", () => {
     expect(restored.error).toMatchObject({ source: "upstream", dependency: "mux_video", retryable: true, facts: error.facts });
     expect(restored.error.causes).toEqual([expect.objectContaining({ name: "Error", status: 503 })]);
     expect(JSON.stringify(restored)).not.toContain("secret");
-  });
-
-  it("revives a legacy error with its end-user message, type and attached usage", async () => {
-    const [step, workflow] = await Promise.all([loadErrors("step"), loadErrors("workflow")]);
-    const error = new step.LegacyMuxAiError("Unable to complete text generation.", { type: "processing_error", retryable: true });
-    error.usage = { totalTokens: 300 };
-    const restored = await hydrateStepError(await dehydrateStepError(error, "wrun_offline", undefined, [], step.global), "wrun_offline", undefined, workflow.global);
-    expect(workflow.MuxAiError.is(restored)).toBe(true);
-    expect(restored).toMatchObject({
-      __robots_error: true,
-      publicType: "processing_error",
-      publicMessage: "Unable to complete text generation.",
-      retryable: true,
-      name: "FatalError",
-      usage: { totalTokens: 300 },
-    });
-    expect(restored).toBeInstanceOf(workflow.LegacyMuxAiError);
-    expect(workflow.isIncompleteGenerationError(restored)).toBe(false);
   });
 
   it("preserves a classified error's source, dependency, facts, cause summary and usage", async () => {

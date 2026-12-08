@@ -17,8 +17,7 @@ import { toPublicError } from "../../src/lib/public-error.ts";
 import { storageNotConfiguredError } from "../../src/lib/storage-adapter.ts";
 import type { MuxAsset } from "../../src/types.ts";
 
-// Shared helpers raise classified errors only when the calling workflow opts in;
-// without the opt-in they fail exactly as before, so unmigrated workflows see no change.
+// Shared helpers raise classified errors, named for the call that failed.
 
 function providerError(statusCode: number) {
   return new APICallError({ message: "provider detail", url: "https://example.test/v1", requestBodyValues: {}, statusCode, responseBody: "{}" });
@@ -33,10 +32,9 @@ afterEach(() => {
 });
 
 describe("model calls", () => {
-  it("keep content-policy blocks legacy without a context, and classify them with one", () => {
+  it("classify content-policy blocks", () => {
     const blocked = { finishReason: "content-filter", rawFinishReason: "SAFETY", output: undefined };
 
-    expect(() => getGeneratedOutputWithContentPolicyHandling(blocked)).toThrow(expect.objectContaining({ publicType: "content_policy_error" }));
     expect(() => getGeneratedOutputWithContentPolicyHandling(blocked, google)).toThrow(expect.objectContaining({
       code: "content_policy_blocked",
       source: "asset",
@@ -44,39 +42,29 @@ describe("model calls", () => {
     }));
   });
 
-  it("keep incomplete generations legacy without a context, and classify them with one", () => {
+  it("classify incomplete generations, keeping the finish reason", () => {
     const truncated = { finishReason: "length", rawFinishReason: "MAX_TOKENS", output: undefined };
 
-    let legacy: unknown;
     let classified: unknown;
-    try {
-      getGeneratedOutputWithContentPolicyHandling(truncated);
-    } catch (error) {
-      legacy = error;
-    }
     try {
       getGeneratedOutputWithContentPolicyHandling(truncated, google);
     } catch (error) {
       classified = error;
     }
 
-    expect(legacy).toMatchObject({ publicType: "processing_error", finishReason: "length" });
     expect(classified).toMatchObject({ code: "model_output_truncated", source: "internal", finishReason: "length", rawFinishReason: "MAX_TOKENS" });
-    expect(isIncompleteGenerationError(legacy)).toBe(true);
     expect(isIncompleteGenerationError(classified)).toBe(true);
   });
 
-  it("classify a stop with no output only with a context", () => {
+  it("classify a stop with no output", () => {
     const empty = { finishReason: "stop", output: undefined };
 
-    expect(getGeneratedOutputWithContentPolicyHandling(empty)).toBeUndefined();
     expect(() => getGeneratedOutputWithContentPolicyHandling(empty, google)).toThrow(expect.objectContaining({ code: "model_output_missing" }));
   });
 
   it("classify a provider API failure only for a provider with its own classifier", async () => {
     const raw = providerError(503);
 
-    await expect(withContentPolicyErrorHandling(() => Promise.reject(raw))).rejects.toBe(raw);
     await expect(withContentPolicyErrorHandling(() => Promise.reject(raw), anthropic)).rejects.toBe(raw);
     await expect(withContentPolicyErrorHandling(() => Promise.reject(raw), openai)).rejects.toMatchObject({
       code: "dependency_server_error",
@@ -103,21 +91,12 @@ describe("model calls", () => {
 });
 
 describe("fetchVttFromMux", () => {
-  it("fails with a plain error without the opt-in", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 503, statusText: "Service Unavailable" })));
-
-    const error = await fetchVttFromMux("https://stream.mux.test/t.vtt?token=secret").catch((caught: unknown) => caught);
-
-    expect(MuxAiError.is(error)).toBe(false);
-    expect((error as Error).message).toBe("Failed to fetch VTT file: Service Unavailable");
-  });
-
-  it("classifies by status with the opt-in, keeping the signed URL out", async () => {
+  it("classifies by status, keeping the signed URL out", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 503 })));
-    const outage = await fetchVttFromMux("https://stream.mux.test/t.vtt?token=secret", { classifiedErrors: true }).catch((caught: unknown) => caught);
+    const outage = await fetchVttFromMux("https://stream.mux.test/t.vtt?token=secret").catch((caught: unknown) => caught);
 
     vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 403 })));
-    const denied = await fetchVttFromMux("https://stream.mux.test/t.vtt?token=secret", { classifiedErrors: true }).catch((caught: unknown) => caught);
+    const denied = await fetchVttFromMux("https://stream.mux.test/t.vtt?token=secret").catch((caught: unknown) => caught);
 
     expect(outage).toMatchObject({ source: "upstream", dependency: "mux_video", transient: true, facts: { call: "fetch_vtt", status: 503 } });
     // A media request carries no access token: the denial is the playback's, not the token's.
@@ -153,19 +132,14 @@ describe("muxVideoErrorFacts", () => {
 describe("getPlaybackIdForAsset", () => {
   const asset = { id: "asset-1", playback_ids: [] } as unknown as MuxAsset;
 
-  it("keeps legacy errors without the opt-in", async () => {
-    await expect(getPlaybackIdForAsset("asset-2", undefined, asset)).rejects.toMatchObject({ publicType: "validation_error" });
-    await expect(getPlaybackIdForAsset("asset-1", undefined, asset)).rejects.toMatchObject({ publicType: "validation_error" });
-  });
-
-  it("classifies a snapshot mismatch and a missing playback ID with the opt-in", async () => {
-    await expect(getPlaybackIdForAsset("asset-2", undefined, asset, { classifiedErrors: true })).rejects.toMatchObject({
+  it("classifies a snapshot mismatch and a missing playback ID", async () => {
+    await expect(getPlaybackIdForAsset("asset-2", undefined, asset)).rejects.toMatchObject({
       code: "asset_snapshot_mismatch",
       type: "server_error",
       source: "internal",
       facts: { assetId: "asset-2", snapshotAssetId: "asset-1" },
     });
-    await expect(getPlaybackIdForAsset("asset-1", undefined, asset, { classifiedErrors: true })).rejects.toMatchObject({ code: "playback_id_not_found", source: "asset" });
+    await expect(getPlaybackIdForAsset("asset-1", undefined, asset)).rejects.toMatchObject({ code: "playback_id_not_found", source: "asset" });
   });
 });
 
@@ -200,12 +174,10 @@ describe("muxAssetFetchError", () => {
 describe("validateTrackPassthrough", () => {
   const long = "x".repeat(256);
 
-  it("keeps the legacy error without the opt-in, and raises invalid_parameter with it", () => {
-    expect(() => validateTrackPassthrough(long)).toThrow(expect.objectContaining({ publicType: "validation_error" }));
-
+  it("raises invalid_parameter for a passthrough that's too long", () => {
     let error: unknown;
     try {
-      validateTrackPassthrough(long, { classifiedErrors: true });
+      validateTrackPassthrough(long);
     } catch (caught) {
       error = caught;
     }

@@ -4,8 +4,10 @@ import { z } from "zod";
 
 import {
   getGeneratedOutputWithContentPolicyHandling,
+  modelStepError,
   withContentPolicyAwareRetry,
 } from "../lib/content-policy-error.ts";
+import type { ModelCallContext } from "../lib/content-policy-error.ts";
 import { dependencyErrorFrom } from "../lib/dependency-error.ts";
 import { throwIfWorkflowControlFlow } from "../lib/error-guards.ts";
 import {
@@ -576,6 +578,7 @@ async function generateInsightsWithAI(
 
   const model = await createLanguageModelFromConfig(provider, modelId, credentials);
 
+  const context: ModelCallContext = { call: "generate_engagement_insights", provider, model: modelId };
   const response = await withContentPolicyAwareRetry(() => generateText({
     model,
     maxRetries: 0,
@@ -591,8 +594,10 @@ async function generateInsightsWithAI(
         ],
       },
     ],
-  }));
-  const output = getGeneratedOutputWithContentPolicyHandling(response);
+  }), undefined, context).catch((error: unknown) => {
+    throw modelStepError(error, "Engagement insights model call failed", { ...context });
+  });
+  const output = getGeneratedOutputWithContentPolicyHandling(response, context);
 
   if (!output) {
     throw new MuxAiError("AI returned empty or unparseable response", {

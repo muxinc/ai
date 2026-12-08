@@ -267,7 +267,7 @@ async function fetchImageAsBase64(
 ): Promise<string> {
   "use step";
 
-  const downloadResult = await downloadImageAsBase64(imageUrl, imageDownloadOptions, { classifiedErrors: true, call: "fetch_storyboard" });
+  const downloadResult = await downloadImageAsBase64(imageUrl, imageDownloadOptions, { call: "fetch_storyboard" });
   return downloadResult.base64Data;
 }
 
@@ -378,13 +378,13 @@ async function hasBurnedInCaptionsInternal(
     model,
     provider: provider as SupportedProvider,
   });
-  const { asset: assetData, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options.assetSnapshot, { classifiedErrors: true });
+  const { asset: assetData, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options.assetSnapshot);
   const assetDurationSeconds = getAssetDurationSecondsFromAsset(assetData);
   const storyboardScope = resolveRenderableVideoScope(
     scope,
     assetDurationSeconds,
     getVideoTrackDurationSecondsFromAsset(assetData),
-    { classifiedErrors: true, assetId },
+    { assetId },
   );
 
   const imageUrl = await getStoryboardUrl(

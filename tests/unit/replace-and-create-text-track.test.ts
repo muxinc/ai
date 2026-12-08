@@ -111,21 +111,11 @@ describe("replaceAndCreateTextTrack", () => {
     expect(createTrack).toHaveBeenCalledTimes(1);
   });
 
-  it("gives up after the second duplicate-name rejection", async () => {
+  it("reports a name collision, not a failure, after the second duplicate-name rejection", async () => {
     retrieve.mockResolvedValue({ id: "asset-1", tracks: [] });
     createTrack.mockRejectedValue(duplicateNameError("English"));
 
     const result = await replaceAndCreateTextTrack({ ...INPUT, policy: "replace_all" });
-
-    expect(result).toEqual({ kind: "create_failed", reason: expect.stringContaining("not unique"), deleted: [] });
-    expect(createTrack).toHaveBeenCalledTimes(2);
-  });
-
-  it("with classified errors, reports a name collision, not a failure, after the second duplicate-name rejection", async () => {
-    retrieve.mockResolvedValue({ id: "asset-1", tracks: [] });
-    createTrack.mockRejectedValue(duplicateNameError("English"));
-
-    const result = await replaceAndCreateTextTrack({ ...INPUT, policy: "replace_all", classifiedErrors: true });
 
     expect(result).toEqual({
       kind: "blocked",
@@ -144,11 +134,11 @@ describe("replaceAndCreateTextTrack", () => {
 
     const result = await replaceAndCreateTextTrack({ ...INPUT, policy: "replace_all" });
 
-    expect(result).toEqual({ kind: "create_failed", reason: "url unreachable", deleted: [expect.objectContaining({ id: "up-en" })] });
+    expect(result).toMatchObject({ kind: "create_failed", reason: "url unreachable", deleted: [expect.objectContaining({ id: "up-en" })], error: { dependency: "mux_video", facts: { call: "create_track", assetId: "asset-1" } } });
     expect(createTrack).toHaveBeenCalledTimes(1);
   });
 
-  it("with classified errors, classifies a failed write inside the step, keeping Mux's status, request id and error type", async () => {
+  it("classifies a failed write inside the step, keeping Mux's status, request id and error type", async () => {
     retrieve.mockResolvedValue({ id: "asset-1", tracks: [UPLOADED_EN] });
     createTrack.mockRejectedValue(Object.assign(new Error("502 {\"error\":{\"type\":\"bad_gateway\",\"messages\":[\"upstream down\"]}}"), {
       status: 502,
@@ -156,7 +146,7 @@ describe("replaceAndCreateTextTrack", () => {
       error: { error: { type: "bad_gateway", messages: ["upstream down"] } },
     }));
 
-    const result = await replaceAndCreateTextTrack({ ...INPUT, policy: "replace_all", classifiedErrors: true });
+    const result = await replaceAndCreateTextTrack({ ...INPUT, policy: "replace_all" });
 
     expect(result).toMatchObject({ kind: "create_failed", deleted: [expect.objectContaining({ id: "up-en" })] });
     const error = (result as { error?: unknown }).error;
@@ -198,7 +188,7 @@ describe("replaceAndCreateTextTrack", () => {
 
     const result = await replaceAndCreateTextTrack({ ...INPUT, policy: "replace_all" });
 
-    expect(result).toEqual({ kind: "create_failed", reason: "forbidden", deleted: [expect.objectContaining({ id: "asr-en" })] });
+    expect(result).toMatchObject({ kind: "create_failed", reason: "forbidden", deleted: [expect.objectContaining({ id: "asr-en" })], error: { dependency: "mux_video", facts: { call: "delete_track", status: 403 } } });
     expect(createTrack).not.toHaveBeenCalled();
   });
 
@@ -210,21 +200,13 @@ describe("replaceAndCreateTextTrack", () => {
 
     const result = await replaceAndCreateTextTrack({ ...INPUT, policy: "replace_all" });
 
-    expect(result).toEqual({ kind: "create_failed", reason: "mux down", deleted: [expect.objectContaining({ id: "asr-en" })] });
+    expect(result).toMatchObject({ kind: "create_failed", reason: "mux down", deleted: [expect.objectContaining({ id: "asr-en" })], error: { dependency: "mux_video", facts: { call: "get_asset" } } });
   });
 
-  it("still throws when the first asset fetch fails, since nothing has been deleted", async () => {
+  it("throws a classified error when the first asset fetch fails, since nothing has been deleted", async () => {
     retrieve.mockRejectedValue(Object.assign(new Error("mux down"), { status: 503 }));
 
-    await expect(replaceAndCreateTextTrack({ ...INPUT, policy: "replace_all" })).rejects.toThrow("mux down");
-    expect(deleteTrack).not.toHaveBeenCalled();
-    expect(createTrack).not.toHaveBeenCalled();
-  });
-
-  it("with classified errors, classifies a failed first asset fetch", async () => {
-    retrieve.mockRejectedValue(Object.assign(new Error("mux down"), { status: 503 }));
-
-    await expect(replaceAndCreateTextTrack({ ...INPUT, policy: "replace_all", classifiedErrors: true })).rejects.toMatchObject({
+    await expect(replaceAndCreateTextTrack({ ...INPUT, policy: "replace_all" })).rejects.toMatchObject({
       code: "dependency_server_error",
       source: "upstream",
       dependency: "mux_video",

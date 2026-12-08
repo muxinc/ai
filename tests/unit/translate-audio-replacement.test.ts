@@ -297,7 +297,6 @@ describe("translateAudio track replacement", () => {
     expect(error.message).not.toContain("https://s3.example.test/presigned");
     expect(JSON.stringify((error as any).facts)).not.toContain("https://s3.example.test/presigned");
     expect(error).toMatchObject({ dependency: "mux_video", facts: { call: "create_track", status: 400, dubbingId: "proj_1", trackType: "audio", assetId: ASSET_ID } });
-    expect(vi.mocked(replaceAndCreateTrack)).toHaveBeenCalledWith(expect.objectContaining({ classifiedErrors: true }));
   });
 
   it("keeps the presigned URL out when the replacement step itself throws", async () => {
@@ -444,12 +443,12 @@ describe("project output storage", () => {
       key: expect.stringMatching(/\.flac$/),
       contentType: "audio/flac",
       body: new Uint8Array([1, 2, 3]),
-    }), undefined, { classifiedErrors: true });
+    }), undefined);
     expect(putObjectWithStorageAdapter).toHaveBeenCalledWith(expect.objectContaining({
       key: expect.stringMatching(/\.vtt$/),
       contentType: "text/vtt",
       body: "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHola\n",
-    }), undefined, { classifiedErrors: true });
+    }), undefined);
     for (const [input, init] of fetchMock.mock.calls.filter(([input]) => String(input).startsWith("https://storage.example.test"))) {
       expect(init).toBeUndefined();
       expect(String(input)).toMatch(/output\.(flac|vtt)$/);

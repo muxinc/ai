@@ -2,8 +2,7 @@ import type { AssetTextTrack, MuxAsset, WorkflowCredentialsInput } from "../type
 
 import { requestIdOf } from "./dependency-error.ts";
 import { isUndeterminedLanguageCode, toISO639_1 } from "./language-codes.ts";
-import { LegacyMuxAiError } from "./legacy-mux-ai-error.ts";
-import type { ClassifiedErrorsOption, MuxAiErrorFacts, MuxAiErrorFactValue } from "./mux-ai-error.ts";
+import type { MuxAiErrorFacts, MuxAiErrorFactValue } from "./mux-ai-error.ts";
 import { errorDetailFact, MUX_AI_ERROR_CODES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
 import { missingTrackIdError, muxVideoCallError, muxVideoError } from "./mux-video-errors.ts";
 import { resolveMuxClient } from "./workflow-credentials.ts";
@@ -104,17 +103,17 @@ export interface TrackWriteFailed {
   reason: string;
   deleted: TextTrackSummary[];
   /**
-   * With `classifiedErrors`, the failure classified inside the step, while the raw error
-   * was still in hand: it crosses the step boundary with its status, request id, Mux's
-   * error type and a scrubbed cause summary.
+   * The failure, classified inside the step while the raw error was still in hand: it
+   * crosses the step boundary with its status, request id, Mux's error type and a
+   * scrubbed cause summary.
    */
   error?: MuxAiError;
 }
 
 /**
- * The error for a failed track write, as a workflow that opted in to classified errors
- * throws it: the classified `error` the step returned, or `track_write_unclassified` if
- * it is missing, which would be a bug in the track-write path.
+ * The error for a failed track write, as a workflow throws it: the classified `error` the
+ * step returned, or `track_write_unclassified` if it is missing, which would be a bug in
+ * the track-write path.
  */
 export function trackWriteFailure(outcome: TrackWriteFailed): MuxAiError {
   return outcome.error ?? new MuxAiError(`Track write failed without a classified error: ${outcome.reason}`, {
@@ -407,13 +406,9 @@ export function buildMuxAiTrackPassthrough(workflow: string): string {
   return JSON.stringify({ mux_ai: { workflow } });
 }
 
-export function validateTrackPassthrough(passthrough: string | undefined, options: ClassifiedErrorsOption = {}): string | undefined {
+export function validateTrackPassthrough(passthrough: string | undefined): string | undefined {
   if (passthrough !== undefined && passthrough.length > MUX_TRACK_PASSTHROUGH_MAX_CHARS) {
-    const message = `Track passthrough must be at most ${MUX_TRACK_PASSTHROUGH_MAX_CHARS} characters (received ${passthrough.length}).`;
-    if (!options.classifiedErrors) {
-      throw new LegacyMuxAiError(message, { type: "validation_error" });
-    }
-    throw new MuxAiError(message, {
+    throw new MuxAiError(`Track passthrough must be at most ${MUX_TRACK_PASSTHROUGH_MAX_CHARS} characters (received ${passthrough.length}).`, {
       code: MUX_AI_ERROR_CODES.INVALID_PARAMETER,
       type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
       source: MUX_AI_ERROR_SOURCES.REQUEST,
@@ -427,16 +422,8 @@ export function validateTrackPassthrough(passthrough: string | undefined, option
 // Steps
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function fetchVttFromMux(vttUrl: string, options: ClassifiedErrorsOption = {}): Promise<string> {
+export async function fetchVttFromMux(vttUrl: string): Promise<string> {
   "use step";
-
-  if (!options.classifiedErrors) {
-    const vttResponse = await fetch(vttUrl);
-    if (!vttResponse.ok) {
-      throw new Error(`Failed to fetch VTT file: ${vttResponse.statusText}`);
-    }
-    return vttResponse.text();
-  }
 
   // The URL may carry a signed playback token, so it stays out of messages and facts.
   let vttResponse: Response;
@@ -499,7 +486,7 @@ export async function createTextTrackOnMux(
   return trackResponse.id;
 }
 
-interface CreateTrackWriteInput extends ClassifiedErrorsOption {
+interface CreateTrackWriteInput {
   assetId: string;
   target: TextTrackTarget;
   presignedUrl: string;
@@ -566,9 +553,7 @@ async function writeTrack(
     kind: "create_failed",
     reason: error instanceof Error ? error.message : String(error),
     deleted,
-    ...(input.classifiedErrors && {
-      error: muxVideoCallError(`Mux ${call} failed while writing the ${type} track`, call, error, { assetId: input.assetId }),
-    }),
+    error: muxVideoCallError(`Mux ${call} failed while writing the ${type} track`, call, error, { assetId: input.assetId }),
   });
 
   const clearConflicts = async (): Promise<Exclude<ReplaceAndCreateTextTrackResult, { kind: "created" }> | undefined> => {
@@ -577,9 +562,7 @@ async function writeTrack(
       asset = await mux.video.assets.retrieve(input.assetId);
     } catch (error) {
       if (deleted.length === 0) {
-        throw input.classifiedErrors ?
-            muxVideoCallError("Failed to fetch the asset from Mux", "get_asset", error, { assetId: input.assetId }) :
-          error;
+        throw muxVideoCallError("Failed to fetch the asset from Mux", "get_asset", error, { assetId: input.assetId });
       }
       return failed("get_asset", error);
     }
@@ -612,8 +595,7 @@ async function writeTrack(
       passthrough: input.passthrough,
     });
     if (!track.id) {
-      const message = `Failed to create ${type} track: no track ID returned from Mux`;
-      throw input.classifiedErrors ? missingTrackIdError(message, { assetId: input.assetId }) : new Error(message);
+      throw missingTrackIdError(`Failed to create ${type} track: no track ID returned from Mux`, { assetId: input.assetId });
     }
     return track.id;
   };
@@ -634,16 +616,13 @@ async function writeTrack(
         }
         continue;
       }
-      if (input.classifiedErrors && isDuplicateTrackNameError(error)) {
+      if (isDuplicateTrackNameError(error)) {
         break;
       }
       return failed("create_track", error);
     }
   }
 
-  if (!input.classifiedErrors) {
-    return { kind: "create_failed", reason: "Mux rejected the track name as not unique after retrying.", deleted };
-  }
   // The fresh asset showed no conflict, yet Mux still rejects the name: a conflict on
   // the chosen name, not a Mux failure.
   return {

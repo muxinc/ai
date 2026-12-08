@@ -157,14 +157,6 @@ describe("getModerationScores classified errors: request and setup", () => {
     expect(getPlaybackIdForAsset).not.toHaveBeenCalled();
   });
 
-  it("opts the asset fetch in to classified errors", async () => {
-    mockFetch.mockResolvedValue(jsonResponse(200, { results: [{ category_scores: { sexual: 0, violence: 0 } }] }));
-
-    await getModerationScores("asset-123", { provider: "openai", includeTranscript: false });
-
-    expect(getPlaybackIdForAsset).toHaveBeenCalledWith("asset-123", undefined, undefined, { classifiedErrors: true });
-  });
-
   it("raises signing_credentials_missing for a signed asset without signing keys", async () => {
     vi.mocked(getPlaybackIdForAsset).mockResolvedValue({ ...asset(), policy: "signed" });
 
