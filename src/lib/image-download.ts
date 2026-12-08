@@ -1,7 +1,7 @@
 import pRetry, { AbortError } from "p-retry";
 
 import { requestIdOf } from "./dependency-error.ts";
-import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
+import { internalError, MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
 import { muxVideoError } from "./mux-video-errors.ts";
 
 const BASE64_CHUNK_SIZE = 0x8000;
@@ -16,7 +16,7 @@ function bytesToBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(...chunk);
   }
   if (typeof globalThis.btoa !== "function") {
-    throw new TypeError("Base64 encoder is not available in this environment.");
+    throw internalError("Base64 encoder is not available in this environment.", { missing: "btoa" });
   }
   return globalThis.btoa(binary);
 }

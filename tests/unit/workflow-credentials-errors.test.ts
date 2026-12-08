@@ -82,6 +82,19 @@ describe("workflow credential errors", () => {
     expect(JSON.stringify((error as { facts: unknown }).facts)).not.toContain("token-id-value");
   });
 
+  it("codes a credentials provider that returns a non-object as invalid_parameter", async () => {
+    const { resolveWorkflowCredentials, setWorkflowCredentialsProvider } = await importCredentials();
+    setWorkflowCredentialsProvider(() => "not credentials" as never);
+
+    await expect(resolveWorkflowCredentials(undefined)).rejects.toMatchObject({
+      code: "invalid_parameter",
+      type: "validation_error",
+      source: "request",
+      transient: false,
+      facts: { parameter: "workflowCredentialsProvider", reason: "not_object" },
+    });
+  });
+
   it("raises a missing Web Crypto API as an internal error", async () => {
     vi.stubGlobal("crypto", undefined);
     const { encryptForWorkflow } = await import("../../src/lib/workflow-crypto");

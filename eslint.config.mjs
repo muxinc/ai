@@ -13,7 +13,7 @@ const SRC_RESTRICTED_SYNTAX = [{
 }];
 
 const CLASSIFIED_ERROR_SYNTAX = [{
-  selector: "ThrowStatement > :matches(NewExpression, CallExpression)[callee.name='Error']",
+  selector: "ThrowStatement > :matches(NewExpression, CallExpression)[callee.name=/^(Aggregate|Eval|Range|Reference|Syntax|Type|URI)?Error$/]",
   message: "Throw a classified MuxAiError (or internalError()/assertNever() for this code's own failures) so the failure keeps its source across step boundaries.",
 }];
 

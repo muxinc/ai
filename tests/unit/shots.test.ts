@@ -269,6 +269,16 @@ describe("getShotsForAsset", () => {
 
     await expect(getShotsForAsset("test-asset-123")).rejects.toMatchObject(unusableResponse("fetch_shots_manifest", { reason: "manifest_invalid" }));
   });
+
+  it.each([
+    ["start_time", { shots: [{ start_time: 0, shot_preview_image_url: "https://example.com/0.webp" }, { start_time: "x", shot_preview_image_url: "https://example.com/1.webp" }] }, "1"],
+    ["shot_preview_image_url", { shots: [{ start_time: 0 }] }, "0"],
+  ])("codes a manifest shot with an invalid %s as an unusable Mux response", async (field, manifest, index) => {
+    mockRetrieveShots.mockResolvedValue(MOCK_COMPLETED_RESPONSE);
+    mockFetch.mockResolvedValue(new Response(JSON.stringify(manifest), { status: 200 }));
+
+    await expect(getShotsForAsset("test-asset-123")).rejects.toMatchObject(unusableResponse("fetch_shots_manifest", { reason: "manifest_invalid", field, index }));
+  });
 });
 
 describe("requestShotsForAsset failures", () => {

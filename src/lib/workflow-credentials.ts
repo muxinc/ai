@@ -93,7 +93,12 @@ async function resolveProviderCredentials(): Promise<WorkflowCredentials | undef
   }
 
   if (typeof provided !== "object") {
-    throw new TypeError("Workflow credentials provider must return an object.");
+    throw new MuxAiError("Workflow credentials provider must return an object.", {
+      code: MUX_AI_ERROR_CODES.INVALID_PARAMETER,
+      type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
+      source: MUX_AI_ERROR_SOURCES.REQUEST,
+      facts: { parameter: "workflowCredentialsProvider", reason: "not_object" },
+    });
   }
 
   return provided;

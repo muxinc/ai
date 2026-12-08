@@ -76,6 +76,7 @@ const SHOTS_ALREADY_REQUESTED_MESSAGE = "shots generation has already been reque
 
 function mapManifestShots(
   shots: ShotsManifestResponse["shots"],
+  call: string,
 ): Shot[] {
   let usedDeprecatedField = false;
 
@@ -88,11 +89,11 @@ function mapManifestShots(
     }
 
     if (typeof startTime !== "number" || !Number.isFinite(startTime)) {
-      throw new TypeError(`Invalid shot start_time in shots manifest at index ${index}`);
+      throw shotsResponseError(`Invalid shot start_time in shots manifest at index ${index}`, call, { reason: "manifest_invalid", field: "start_time", index: String(index) });
     }
 
     if (typeof imageUrl !== "string" || imageUrl.length === 0) {
-      throw new TypeError(`Invalid shot shot_preview_image_url in shots manifest at index ${index}`);
+      throw shotsResponseError(`Invalid shot shot_preview_image_url in shots manifest at index ${index}`, call, { reason: "manifest_invalid", field: "shot_preview_image_url", index: String(index) });
     }
 
     return {
@@ -160,7 +161,7 @@ async function fetchShotsFromManifest(
     throw shotsResponseError("Mux's shots manifest has no shots array.", call, { reason: "manifest_invalid" });
   }
 
-  return mapManifestShots(manifest.shots);
+  return mapManifestShots(manifest.shots, call);
 }
 
 async function transformShotsResponse(data: AssetShots, call: string): Promise<ShotsResult> {
