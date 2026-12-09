@@ -140,6 +140,28 @@ describe("bounded text repair", () => {
     expect(generate.mock.calls[1][0].spans[0].text).toHaveLength(110);
   });
 
+  it("gives the model each paragraph's measured length alongside its budget", () => {
+    const plan = planTextRepair("word ".repeat(30).trim(), [{ unit: "words", value: 20 }, { unit: "characters", value: 400 }])!;
+    expect(plan.spans[0].lengths).toEqual([{ unit: "words", value: 30 }, { unit: "characters", value: 149 }]);
+  });
+
+  it("asks the second call to cut what the first call's replacements overshot their budgets by", async () => {
+    const generate = vi.fn()
+      .mockResolvedValueOnce({ replacements: { p_0: "word ".repeat(22).trim() }, elapsedMs: 1 })
+      .mockResolvedValueOnce({ replacements: { p_0: "word ".repeat(14).trim() }, elapsedMs: 1 });
+    const result = await runTextRepairLoop({ content: "word ".repeat(30).trim(), limits: [{ unit: "words", value: 20 }], generate });
+    expect(result.status).toBe("valid");
+    // 20 words less 2 of headroom; then the first reply's 4 words over its budget of 18 come off too.
+    expect(generate.mock.calls.map(([plan]) => plan.spans[0].budgets[0].value)).toEqual([18, 14]);
+  });
+
+  it("plans the second call without the extra cut when it would leave no feasible budget", async () => {
+    const generate = vi.fn(async (_plan: RepairPlan) => ({ replacements: { p_0: "a b c d e f" }, elapsedMs: 1 }));
+    const result = await runTextRepairLoop({ content: "a b c d e f", limits: [{ unit: "words", value: 3 }], generate });
+    expect(result).toMatchObject({ status: "failed", outcome: "exhausted" });
+    expect(generate.mock.calls.map(([plan]) => plan.spans[0].budgets[0].value)).toEqual([3, 3]);
+  });
+
   it("stops after provider errors and retains reported failed-call usage", async () => {
     const generate = vi.fn(async () => ({ error: "refusal", usage: { tokens: 12 }, elapsedMs: 1 }));
     const result = await runTextRepairLoop({ content: "x".repeat(200), limits: [{ unit: "characters", value: 100 }], generate });

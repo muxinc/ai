@@ -698,7 +698,7 @@ function buildArtifactSystemPrompt(args: {
 
     <writing_rules>
       Write about the subject directly. The result must stand on its own for a reader who has not seen the source.
-      - Do not use recap framing such as "this video explains," "the speaker discusses," "in this content," or "we'll explore."
+      - Do not use recap framing such as "this video explains," "the speaker discusses," "in this content," or "we'll explore." Do not refer to the presenter, speaker, host, or narrator; write about what they said or showed directly.
       - Do not pad the opening with a generic hook or restate the assignment.
       - Use concrete details, natural transitions, and varied sentence rhythm.
       - Avoid generic enthusiasm, empty superlatives, canned conclusions, engagement bait, and formulaic AI phrasing.

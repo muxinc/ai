@@ -59,9 +59,11 @@ export function createTextRepairGenerator(options: TextRepairModelOptions) {
           numbers, attribution, language, uncertainty, qualifications and formatting.
           Do not turn a possibility or reported claim into an assertion. Preserve
           complete sentences and voice; do not use slash-heavy shorthand or notes.
-          Do not add facts, headings, calls to action, or paragraphs. Aim below each
-          supplied budget and retain protected terms. Return only the requested JSON
-          fields, using real quotes and line breaks.
+          Do not add facts, headings, calls to action, or paragraphs. Each paragraph
+          lists its measured length and its budget in the same units: remove at least
+          the difference, and aim below the budget, because the result is measured
+          exactly. Retain protected terms. Return only the requested JSON fields,
+          using real quotes and line breaks.
         `,
         prompt: JSON.stringify(plan),
         // Preserve usage even when structured output parsing fails afterward.
