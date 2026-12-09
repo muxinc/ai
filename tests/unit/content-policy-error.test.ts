@@ -14,7 +14,8 @@ import {
   withContentPolicyAwareRetry,
   withContentPolicyErrorHandling,
 } from "../../src/lib/content-policy-error.ts";
-import { MuxAiError } from "../../src/lib/mux-ai-error.ts";
+import { MuxAiError, serializeClassification } from "../../src/lib/mux-ai-error.ts";
+import { toPublicError } from "../../src/lib/public-error.ts";
 
 function createApiCallError(responseBody: string) {
   return new APICallError({
@@ -486,7 +487,9 @@ describe("modelStepError", () => {
     });
     expect(modelStepError(providerError(400), "Detection failed", facts)).toMatchObject({ code: "dependency_request_rejected", transient: false });
     // The AI SDK retries a 409; the status rules alone wouldn't.
-    expect(modelStepError(providerError(409), "Detection failed", facts)).toMatchObject({ code: "dependency_request_rejected", transient: true });
+    expect(modelStepError(providerError(409), "Detection failed", facts)).toMatchObject({ code: "dependency_request_rejected", transient: true, retryable: true });
+    // Resubmittable exactly when step-retried, as before: the AI SDK doesn't retry a 425.
+    expect(modelStepError(providerError(425), "Detection failed", facts)).toMatchObject({ code: "dependency_too_early", transient: false, retryable: false });
   });
 
   it("codes a failure no rule recognizes model_call_unclassified, not step-retried", () => {
@@ -562,37 +565,63 @@ describe("openAI's intermittent prompt flag", () => {
 
 describe("classifyModelCallError image fetches", () => {
   const context = { call: "video_evidence", provider: "google", model: "gemini-2.5-flash" };
-  const url = "https://image.mux.com/abc/thumbnail.jpg?time=1";
+  const muxUrl = "https://image.mux.com/abc/thumbnail.jpg?time=1&token=SECRET_JWT";
 
-  function downloadError(statusCode?: number) {
-    return new DownloadError({ url, statusCode, statusText: statusCode ? "status" : undefined });
+  function downloadError(statusCode?: number, { url = muxUrl, cause }: { url?: string; cause?: unknown } = {}) {
+    return new DownloadError({ url, statusCode, statusText: statusCode ? "status" : undefined, cause });
   }
 
-  it("codes the AI SDK's failed image download as a Mux media fetch, by status", () => {
+  it("codes a failed download from Mux's delivery hosts as a Mux media fetch, by status", () => {
     expect(classifyModelCallError(downloadError(429), context)).toMatchObject({
       code: "dependency_rate_limited",
       dependency: "mux_video",
       transient: true,
+      retryable: true,
       facts: { call: "video_evidence", provider: "google", model: "gemini-2.5-flash", status: 429, imageFetch: true },
     });
-    expect(classifyModelCallError(downloadError(404), context)).toMatchObject({ code: "asset_resource_not_found", source: "asset", transient: false });
-    expect(classifyModelCallError(downloadError(403), context)).toMatchObject({ code: "playback_access_denied", transient: false });
-    expect(classifyModelCallError(downloadError(503), context)).toMatchObject({ code: "dependency_server_error", transient: true });
+    expect(classifyModelCallError(downloadError(404), context)).toMatchObject({ code: "asset_resource_not_found", source: "asset", transient: false, retryable: false });
+    expect(classifyModelCallError(downloadError(403), context)).toMatchObject({ code: "playback_access_denied", transient: false, retryable: false });
+    expect(classifyModelCallError(downloadError(503), context)).toMatchObject({ code: "dependency_server_error", transient: true, retryable: true });
   });
 
-  it("reads one without a status as no response, and one inside the AI SDK's retries", () => {
-    expect(classifyModelCallError(downloadError(), context)).toMatchObject({ code: "dependency_no_response", transient: true });
+  it("reads a network failure as no response, and our own deadline as a timeout", () => {
+    expect(classifyModelCallError(downloadError(undefined, { cause: new TypeError("fetch failed") }), context)).toMatchObject({ code: "dependency_no_response", transient: true });
+    const deadline = Object.assign(new Error("The operation timed out."), { name: "TimeoutError" });
+    expect(classifyModelCallError(downloadError(undefined, { cause: deadline }), context)).toMatchObject({ code: "dependency_timeout", transient: true });
+  });
+
+  it("doesn't read a URL the AI SDK refused without a response as no response", () => {
+    expect(classifyModelCallError(downloadError(), context)).toMatchObject({
+      code: "model_call_unclassified",
+      source: "internal",
+      transient: false,
+      facts: { imageFetch: true, reason: "refused" },
+    });
+  });
+
+  it("doesn't blame Mux or the asset for another host's image", () => {
+    const own = downloadError(403, { url: "https://bucket.example.com/frame.jpg" });
+
+    expect(classifyModelCallError(own, context)).toMatchObject({ code: "model_call_unclassified", source: "internal", facts: { imageFetch: true, status: 403 } });
+    expect(modelCallError(own, context)).toMatchObject({ code: "model_call_unclassified", facts: { imageFetch: true, status: 403 } });
+  });
+
+  it("reads one inside the AI SDK's retries, and one revived across a step boundary by its name", () => {
     const retried = new RetryError({ message: "Failed after 3 attempts", reason: "maxRetriesExceeded", errors: [downloadError(429)] });
     expect(classifyModelCallError(retried, context)).toMatchObject({ code: "dependency_rate_limited" });
-  });
-
-  it("recognizes one revived across a step boundary by its name", () => {
-    const revived = Object.assign(new Error(`Failed to download ${url}: 429 Too Many Requests`), { name: "AI_DownloadError", statusCode: 429 });
+    const revived = Object.assign(new Error(`Failed to download ${muxUrl}: 429 Too Many Requests`), { name: "AI_DownloadError", statusCode: 429, url: muxUrl });
     expect(classifyModelCallError(revived, context)).toMatchObject({ code: "dependency_rate_limited", dependency: "mux_video" });
   });
 
-  it("keeps the signed URL out of the facts", () => {
-    expect(JSON.stringify(classifyModelCallError(downloadError(429), context)?.facts)).not.toContain("image.mux.com");
+  it("keeps the signed URL's token out of the message, facts, causes, the serialized record and the public view", () => {
+    const error = modelCallError(downloadError(429), context);
+    const serialized = JSON.stringify(serializeClassification(error));
+
+    expect(error.message).not.toContain("SECRET_JWT");
+    expect(JSON.stringify(error.facts)).not.toContain("SECRET_JWT");
+    expect(JSON.stringify(error.causes)).not.toContain("SECRET_JWT");
+    expect(serialized).not.toContain("SECRET_JWT");
+    expect(JSON.stringify(toPublicError(error))).not.toContain("SECRET_JWT");
   });
 });
 

@@ -321,15 +321,7 @@ export function classifyModelCallError(error: unknown, context: ModelCallContext
   }
   const download = imageDownloadFailure(last);
   if (download) {
-    // The AI SDK fetched an image URL in the prompt itself, and the fetch failed before the
-    // model was called. The SDK's prompts carry only Mux media URLs (storyboards, thumbnails,
-    // shot frames), so it's a failed Mux media fetch, classified by its status.
-    return withUsage(muxVideoError(`${context.call} couldn't fetch an image in its prompt${download.status ? ` (HTTP ${download.status})` : ""}`, {
-      call: context.call,
-      status: download.status,
-      facts: { ...modelCallFacts(context), imageFetch: true },
-      cause: error,
-    }), getErrorTokenUsage(error));
+    return withUsage(imageDownloadError(download, context, error), getErrorTokenUsage(error));
   }
   const apiError = findProviderCallError(error);
   if (!apiError) {
@@ -346,17 +338,66 @@ export function classifyModelCallError(error: unknown, context: ModelCallContext
   }
 }
 
+/** How the AI SDK's download of a URL in the prompt failed (see {@link imageDownloadFailure}). */
+interface ImageDownloadFailure {
+  /** Whether the URL is on Mux's default image or stream delivery host. */
+  mux: boolean;
+  /** The image host's status, when it answered. */
+  status?: number;
+  /** Our own deadline (`abortSignal`) passed first. */
+  timedOut: boolean;
+  /** No status and no cause: the AI SDK refused the URL itself (scheme, private address, redirects, size) without a response. */
+  refused: boolean;
+}
+
+/** Mux's default delivery hosts. A custom playback domain isn't known here, so its URLs read as another host's. */
+const MUX_MEDIA_HOSTS: ReadonlySet<string> = new Set(["image.mux.com", "stream.mux.com"]);
+
 /**
- * The AI SDK's failure to download a URL in the prompt (`DownloadError`), with the image
- * host's status when it answered. Matched by name too, since a copy revived across a step
- * boundary fails `isInstance`.
+ * The AI SDK's failure to download a URL in the prompt (`DownloadError`), read from its
+ * status and cause. Matched by name too, since a copy revived across a step boundary fails
+ * `isInstance`.
  */
-function imageDownloadFailure(error: unknown): { status?: number } | undefined {
+function imageDownloadFailure(error: unknown): ImageDownloadFailure | undefined {
   if (!DownloadError.isInstance(error) && !(error instanceof Error && error.name === "AI_DownloadError")) {
     return undefined;
   }
-  const { statusCode } = error as { statusCode?: unknown };
-  return typeof statusCode === "number" ? { status: statusCode } : {};
+  const { statusCode, url, cause } = error as { statusCode?: unknown; url?: unknown; cause?: unknown };
+  const status = typeof statusCode === "number" ? statusCode : undefined;
+  let host: string | undefined;
+  try {
+    host = typeof url === "string" ? new URL(url).hostname : undefined;
+  } catch {
+    host = undefined;
+  }
+  const causeName = typeof cause === "object" && cause !== null ? (cause as { name?: unknown }).name : undefined;
+  return {
+    mux: host !== undefined && MUX_MEDIA_HOSTS.has(host),
+    status,
+    timedOut: status === undefined && (causeName === "TimeoutError" || causeName === "AbortError"),
+    refused: status === undefined && cause === undefined,
+  };
+}
+
+/**
+ * A failed download of an image URL in a model call's prompt, before the model was called.
+ * On Mux's delivery hosts it's a failed Mux media fetch, classified by status like the SDK's
+ * own image downloads (a 429 or 5xx is step-retried, a 404 is the asset's). A URL the AI
+ * SDK refused without a response, or one on another host (a caller's own URL, or a custom
+ * playback domain), isn't something the SDK can attribute: `model_call_unclassified`, with
+ * `imageFetch` and the status.
+ */
+function imageDownloadError(download: ImageDownloadFailure, context: ModelCallContext, cause: unknown): MuxAiError {
+  const message = `${context.call} couldn't fetch an image in its prompt${download.status ? ` (HTTP ${download.status})` : ""}`;
+  const facts = { ...modelCallFacts(context), imageFetch: true };
+  if (download.mux && !download.refused) {
+    return muxVideoError(message, { call: context.call, status: download.status, timedOut: download.timedOut, facts, cause });
+  }
+  return internalError(message, MUX_AI_ERROR_CODES.MODEL_CALL_UNCLASSIFIED, {
+    ...facts,
+    ...(download.status !== undefined && { status: download.status }),
+    ...(download.refused && { reason: "refused" }),
+  }, cause);
 }
 
 /** What `AbortSignal.timeout()` aborts with: a `DOMException` named `TimeoutError`. */
@@ -647,6 +688,8 @@ export function modelStepError(error: unknown, message: string, facts: MuxAiErro
           requestId: requestIdOf(providerError.responseHeaders),
           facts,
           transient: providerError.isRetryable,
+          // As before: resubmittable exactly when step-retried.
+          retryable: providerError.isRetryable,
           cause: error,
         }) :
         internalError(message, MUX_AI_ERROR_CODES.MODEL_CALL_UNCLASSIFIED, facts, error);
@@ -681,7 +724,9 @@ export function canonicalModelProvider(provider: string): string {
  *   `model_output_invalid`
  * - a provider failure is coded by that provider's rules (e.g. a spent quota vs. a rate
  *   limit), else by its HTTP status (a provider without rules of its own included)
- * - anything else is an `internal` failure.
+ * - an image URL in the prompt that couldn't be fetched is a Mux media fetch on Mux's
+ *   delivery hosts (coded by status), else `model_call_unclassified` with `imageFetch`
+ * - anything else is `model_call_unclassified`, an `internal` failure.
  *
  * The result always carries the call's `call`, `provider` and `model` facts, and its token
  * usage when the error had any. Its `transient` says whether a Workflow step should retry the

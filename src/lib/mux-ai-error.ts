@@ -154,9 +154,9 @@ export const MUX_AI_ERROR_CODES = {
   WORKFLOW_FAILURE_UNCLASSIFIED: "workflow_failure_unclassified",
   /** A model call failed in a way no model-call rule recognizes: not a provider answer, unusable output or a fetch of an image in the prompt. Facts: `call`, `provider`, `model`. */
   MODEL_CALL_UNCLASSIFIED: "model_call_unclassified",
-  /** A Workflow DevKit step used up its attempts without any attempt reporting an error, as when each one is stopped from outside (e.g. by the function's time limit). Facts: `step`, `maxRetries`. */
+  /** A Workflow DevKit step used up its attempts and Workflow DevKit attached no cause: its attempts were stopped from outside (e.g. by the function's time limit), or an earlier attempt's error couldn't be read back. Facts: `step`, `retries`. */
   STEP_ATTEMPTS_EXHAUSTED: "step_attempts_exhausted",
-  /** A classified error that crossed a step boundary couldn't be read back. */
+  /** A classified error that crossed a step boundary couldn't be read back at all (a defensive fallback: malformed records are read with fallbacks instead). */
   ERROR_RECORD_UNREADABLE: "error_record_unreadable",
   /** The JavaScript runtime lacks an API the SDK needs. Facts: `missing` (`btoa`, `web_crypto`). */
   RUNTIME_UNSUPPORTED: "runtime_unsupported",
@@ -942,38 +942,51 @@ export function wrapError(error: unknown, message: string, facts?: MuxAiErrorFac
 }
 
 /**
- * The message Workflow DevKit gives a step that used up its attempts. Only one of its paths
- * attaches a cause: when it counts attempts before running one, no attempt reported an error.
+ * The message Workflow DevKit gives a step that used up its attempts, with the retries made.
+ * It attaches no cause when it counts attempts before running one (attempts stopped from
+ * outside can't report an error), and only on a best-effort basis otherwise.
  */
 const STEP_ATTEMPTS_EXHAUSTED_MESSAGE = /^Step "([^"]+)" exceeded max retries \((\d+) retr(?:y|ies)\)/;
 
 /**
- * Workflow DevKit's error for a step that used up its attempts without any of them reporting
- * an error, as a classified error: `step_attempts_exhausted`, naming the step. Each attempt
- * was stopped from outside (e.g. by the function's time limit), so there's no cause to
- * classify. Matched by message, the only signal Workflow DevKit gives; returns `undefined` for
- * anything else, including the same message with a cause (classify that cause instead).
+ * Workflow DevKit's error for a step that used up its attempts with no cause attached, as a
+ * classified error: `step_attempts_exhausted`, naming the step and the retries made. Its
+ * attempts were stopped from outside (e.g. by the function's time limit), or an earlier
+ * attempt's error couldn't be read back, so there's nothing else to classify. Not retryable,
+ * like any internal failure: a step stopped by its time limit is stopped again on an unchanged
+ * resubmission. Matched by message, the only signal Workflow DevKit gives, and duck-typed, as
+ * the error may come from another realm. Returns `undefined` for anything else, including the
+ * same message with a cause (classify that cause instead).
  */
 export function stepAttemptsExhaustedError(error: unknown, facts?: MuxAiErrorFacts): MuxAiError | undefined {
-  if (!(error instanceof Error) || (error as { cause?: unknown }).cause !== undefined) {
+  if (typeof error !== "object" || error === null) {
     return undefined;
   }
-  const match = STEP_ATTEMPTS_EXHAUSTED_MESSAGE.exec(error.message);
+  const { message, cause } = error as { message?: unknown; cause?: unknown };
+  if (typeof message !== "string" || cause !== undefined) {
+    return undefined;
+  }
+  const match = STEP_ATTEMPTS_EXHAUSTED_MESSAGE.exec(message);
   if (!match) {
     return undefined;
   }
-  return new MuxAiError(error.message, {
+  return new MuxAiError(message, {
     code: MUX_AI_ERROR_CODES.STEP_ATTEMPTS_EXHAUSTED,
     type: MUX_AI_ERROR_TYPES.SERVER_ERROR,
     source: MUX_AI_ERROR_SOURCES.INTERNAL,
-    facts: { ...facts, step: match[1], maxRetries: Number(match[2]) },
+    facts: { ...facts, step: match[1], retries: Number(match[2]) },
     cause: error,
   });
 }
 
-/** The codes for this code's own failures: those whose catalog entry is `server_error` / `internal`. */
+/**
+ * The codes for this code's own failures: those whose catalog entry is `server_error` /
+ * `internal`, except the codes a dependency's failure takes (`siteDependency`), which need
+ * a `dependency`.
+ */
 export type MuxAiInternalErrorCode = {
-  [C in MuxAiErrorCode]: typeof MUX_AI_ERROR_CATALOG[C] extends { type: typeof MUX_AI_ERROR_TYPES.SERVER_ERROR; source: typeof MUX_AI_ERROR_SOURCES.INTERNAL } ? C : never;
+  [C in MuxAiErrorCode]: typeof MUX_AI_ERROR_CATALOG[C] extends { siteDependency: true } ? never :
+    typeof MUX_AI_ERROR_CATALOG[C] extends { type: typeof MUX_AI_ERROR_TYPES.SERVER_ERROR; source: typeof MUX_AI_ERROR_SOURCES.INTERNAL } ? C : never;
 }[MuxAiErrorCode];
 
 /**

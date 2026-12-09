@@ -160,15 +160,15 @@ describe("wrapError", () => {
   });
 });
 
-describe("a step that used up its attempts without an error", () => {
-  // Workflow DevKit's error when it counts a step's attempts before running one: no cause.
-  function exhausted(cause?: unknown) {
-    const error = Object.assign(new Error("Step \"step//./src/workflows/translate-captions//translateCaptionTrack\" exceeded max retries (3 retries)"), { name: "FatalError", fatal: true });
+describe("a step that used up its attempts with no cause", () => {
+  // Built as Workflow DevKit 5.2 builds it: `Step "<name>" exceeded max retries (<n> <retry|retries>)`.
+  function exhausted(retries: number, cause?: unknown) {
+    const error = Object.assign(new Error(`Step "step//./src/workflows/translate-captions//translateCaptionTrack" exceeded max retries (${retries} ${retries === 1 ? "retry" : "retries"})`), { name: "FatalError", fatal: true });
     return cause === undefined ? error : Object.assign(error, { cause });
   }
 
-  it("is step_attempts_exhausted, naming the step, from wrapError", () => {
-    const error = thrown(() => wrapError(exhausted(), "Failed to translate VTT", { provider: "openai" }));
+  it("is step_attempts_exhausted, naming the step and the retries made, from wrapError", () => {
+    const error = thrown(() => wrapError(exhausted(3), "Failed to translate VTT", { provider: "openai" }));
 
     expect(error).toMatchObject({
       code: "step_attempts_exhausted",
@@ -176,13 +176,19 @@ describe("a step that used up its attempts without an error", () => {
       source: "internal",
       transient: false,
       retryable: false,
-      facts: { provider: "openai", step: "step//./src/workflows/translate-captions//translateCaptionTrack", maxRetries: 3 },
+      facts: { provider: "openai", step: "step//./src/workflows/translate-captions//translateCaptionTrack", retries: 3 },
     });
   });
 
+  it("reads the singular form, and a plain object revived from another realm", () => {
+    expect(stepAttemptsExhaustedError(exhausted(1))?.facts).toMatchObject({ retries: 1 });
+    const revived = { name: "FatalError", message: exhausted(2).message };
+    expect(stepAttemptsExhaustedError(revived)).toMatchObject({ code: "step_attempts_exhausted", facts: { retries: 2 } });
+  });
+
   it("isn't matched when the error carries a cause, which is classified instead", () => {
-    expect(stepAttemptsExhaustedError(exhausted(new Error("socket hang up")))).toBeUndefined();
-    expect(thrown(() => wrapError(exhausted(new Error("socket hang up")), "Failed"))).toMatchObject({ code: "workflow_failure_unclassified" });
+    expect(stepAttemptsExhaustedError(exhausted(3, new Error("socket hang up")))).toBeUndefined();
+    expect(thrown(() => wrapError(exhausted(3, new Error("socket hang up")), "Failed"))).toMatchObject({ code: "workflow_failure_unclassified" });
   });
 
   it("isn't matched for other messages", () => {
