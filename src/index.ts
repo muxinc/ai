@@ -63,6 +63,7 @@ export {
   readSerializedClassification,
   restoreClassification,
   serializeClassification,
+  stepAttemptsExhaustedError,
   wrapError,
 } from "./lib/mux-ai-error.ts";
 export type {
@@ -78,6 +79,7 @@ export type {
   MuxAiErrorInit,
   MuxAiErrorSource,
   MuxAiErrorType,
+  MuxAiInternalErrorCode,
   MuxAiSiteDependencyCode,
   SerializedClassification,
   SourceAndDependency,

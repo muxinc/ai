@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { requestIdOf } from "../lib/dependency-error.ts";
-import { MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "../lib/mux-ai-error.ts";
+import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "../lib/mux-ai-error.ts";
 import { getMuxImageOrigin, getMuxStoryboardBaseUrl } from "../lib/mux-url.ts";
 import { muxVideoError } from "../lib/mux-video-errors.ts";
 import { signUrl } from "../lib/url-signing.ts";
@@ -113,6 +113,7 @@ export async function getStoryboardFrames(
   const parsed = StoryboardJsonSchema.safeParse(await response.json().catch(() => undefined));
   if (!parsed.success) {
     throw new MuxAiError("Mux returned storyboard frames that couldn't be read.", {
+      code: MUX_AI_ERROR_CODES.DEPENDENCY_RESPONSE_FAILED,
       type: MUX_AI_ERROR_TYPES.PROCESSING_ERROR,
       source: MUX_AI_ERROR_SOURCES.UPSTREAM,
       dependency: MUX_AI_ERROR_DEPENDENCIES.MUX_VIDEO,

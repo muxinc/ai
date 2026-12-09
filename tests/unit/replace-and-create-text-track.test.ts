@@ -287,7 +287,7 @@ describe("createTextTrackOnMux", () => {
 
 describe("trackWriteFailure", () => {
   it("throws the classified error the step returned", () => {
-    const error = new MuxAiError("boom", { type: "server_error", source: "internal" });
+    const error = new MuxAiError("boom", { code: "workflow_failure_unclassified", type: "server_error", source: "internal" });
 
     expect(trackWriteFailure({ kind: "create_failed", reason: "boom", deleted: [], error })).toBe(error);
   });

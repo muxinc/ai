@@ -16,7 +16,7 @@ function bytesToBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(...chunk);
   }
   if (typeof globalThis.btoa !== "function") {
-    throw internalError("Base64 encoder is not available in this environment.", { missing: "btoa" });
+    throw internalError("Base64 encoder is not available in this environment.", MUX_AI_ERROR_CODES.RUNTIME_UNSUPPORTED, { missing: "btoa" });
   }
   return globalThis.btoa(binary);
 }

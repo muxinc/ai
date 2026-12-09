@@ -1,4 +1,4 @@
-import { APICallError, NoObjectGeneratedError, NoOutputGeneratedError, RetryError, TypeValidationError } from "ai";
+import { APICallError, DownloadError, NoObjectGeneratedError, NoOutputGeneratedError, RetryError, TypeValidationError } from "ai";
 import { z } from "zod";
 
 import type { TokenUsage } from "../types.ts";
@@ -7,6 +7,7 @@ import { dependencyError, requestIdOf } from "./dependency-error.ts";
 import { googleCallError } from "./google-errors.ts";
 import type { MuxAiErrorFacts } from "./mux-ai-error.ts";
 import { internalError, MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
+import { muxVideoError } from "./mux-video-errors.ts";
 import { openAICallError } from "./openai-errors.ts";
 import { withRetry } from "./retry.ts";
 import type { RetryOptions } from "./retry.ts";
@@ -318,6 +319,18 @@ export function classifyModelCallError(error: unknown, context: ModelCallContext
       cause: error,
     }), getErrorTokenUsage(error));
   }
+  const download = imageDownloadFailure(last);
+  if (download) {
+    // The AI SDK fetched an image URL in the prompt itself, and the fetch failed before the
+    // model was called. The SDK's prompts carry only Mux media URLs (storyboards, thumbnails,
+    // shot frames), so it's a failed Mux media fetch, classified by its status.
+    return withUsage(muxVideoError(`${context.call} couldn't fetch an image in its prompt${download.status ? ` (HTTP ${download.status})` : ""}`, {
+      call: context.call,
+      status: download.status,
+      facts: { ...modelCallFacts(context), imageFetch: true },
+      cause: error,
+    }), getErrorTokenUsage(error));
+  }
   const apiError = findProviderCallError(error);
   if (!apiError) {
     return undefined;
@@ -331,6 +344,19 @@ export function classifyModelCallError(error: unknown, context: ModelCallContext
     default:
       return undefined;
   }
+}
+
+/**
+ * The AI SDK's failure to download a URL in the prompt (`DownloadError`), with the image
+ * host's status when it answered. Matched by name too, since a copy revived across a step
+ * boundary fails `isInstance`.
+ */
+function imageDownloadFailure(error: unknown): { status?: number } | undefined {
+  if (!DownloadError.isInstance(error) && !(error instanceof Error && error.name === "AI_DownloadError")) {
+    return undefined;
+  }
+  const { statusCode } = error as { statusCode?: unknown };
+  return typeof statusCode === "number" ? { status: statusCode } : {};
 }
 
 /** What `AbortSignal.timeout()` aborts with: a `DOMException` named `TimeoutError`. */
@@ -611,17 +637,19 @@ export function modelStepError(error: unknown, message: string, facts: MuxAiErro
   } else {
     const providerError = findProviderServiceError(error);
     classified = providerError ?
-        // A provider without its own classifier: not classified, but kept retryable by the
-        // step runner when the AI SDK judges it retryable (no response, 408, 409, 429, 5xx),
-        // as the raw error was before.
-        new MuxAiError(message, {
-          type: MUX_AI_ERROR_TYPES.SERVER_ERROR,
-          source: MUX_AI_ERROR_SOURCES.INTERNAL,
+        // A provider without its own rules: coded by status, and kept retryable by the step
+        // runner exactly when the AI SDK judges it retryable (no response, 408, 409, 429,
+        // 5xx), as the raw error was before.
+        dependencyError(message, {
+          dependency: MUX_AI_ERROR_DEPENDENCIES.AI_PROVIDER,
+          call: String(facts.call),
+          status: providerError.statusCode,
+          requestId: requestIdOf(providerError.responseHeaders),
           facts,
           transient: providerError.isRetryable,
           cause: error,
         }) :
-        internalError(message, facts, error);
+        internalError(message, MUX_AI_ERROR_CODES.MODEL_CALL_UNCLASSIFIED, facts, error);
   }
 
   const usage = getErrorTokenUsage(error);

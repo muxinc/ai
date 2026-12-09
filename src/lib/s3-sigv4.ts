@@ -38,7 +38,7 @@ export interface PresignGetObjectOptions extends S3Target, S3Credentials {
 function getCrypto() {
   const webCrypto = globalThis.crypto as any;
   if (!webCrypto?.subtle) {
-    throw internalError("Web Crypto API is required for S3 signing.", { missing: "web_crypto" });
+    throw internalError("Web Crypto API is required for S3 signing.", MUX_AI_ERROR_CODES.RUNTIME_UNSUPPORTED, { missing: "web_crypto" });
   }
 
   return webCrypto;

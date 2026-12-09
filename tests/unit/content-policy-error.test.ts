@@ -1,4 +1,4 @@
-import { APICallError, generateText, NoObjectGeneratedError, Output, RetryError } from "ai";
+import { APICallError, DownloadError, generateText, NoObjectGeneratedError, Output, RetryError } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -475,15 +475,34 @@ describe("modelStepError", () => {
     expect(error).toMatchObject({ dependency: "ai_provider", facts: { call: "detect_profanity", provider: "google", model: "gemini-2.5-flash" } });
   });
 
-  it("keeps a provider without a classifier internal, step-retried only when the AI SDK judges it retryable", () => {
+  it("codes a provider without its own rules by status, step-retried only when the AI SDK judges it retryable", () => {
     const facts = { call: "detect_profanity", provider: "anthropic" };
 
-    expect(modelStepError(providerError(503), "Detection failed", facts)).toMatchObject({ source: "internal", transient: true, facts });
-    expect(modelStepError(providerError(400), "Detection failed", facts)).toMatchObject({ source: "internal", transient: false });
+    expect(modelStepError(providerError(503), "Detection failed", facts)).toMatchObject({
+      code: "dependency_server_error",
+      dependency: "ai_provider",
+      transient: true,
+      facts: { ...facts, status: 503 },
+    });
+    expect(modelStepError(providerError(400), "Detection failed", facts)).toMatchObject({ code: "dependency_request_rejected", transient: false });
+    // The AI SDK retries a 409; the status rules alone wouldn't.
+    expect(modelStepError(providerError(409), "Detection failed", facts)).toMatchObject({ code: "dependency_request_rejected", transient: true });
+  });
+
+  it("codes a failure no rule recognizes model_call_unclassified, not step-retried", () => {
+    const facts = { call: "detect_profanity", provider: "google", model: "gemini-2.5-flash" };
+
+    expect(modelStepError(new TypeError("Cannot read properties of undefined"), "Detection failed", facts)).toMatchObject({
+      code: "model_call_unclassified",
+      type: "server_error",
+      source: "internal",
+      transient: false,
+      facts,
+    });
   });
 
   it("adds the call's facts to an error that is already classified", () => {
-    const classified = new MuxAiError("blocked", { type: "validation_error", source: "request", facts: { reason: "x" } });
+    const classified = new MuxAiError("blocked", { code: "invalid_parameter", type: "validation_error", source: "request", facts: { reason: "x" } });
 
     expect(modelStepError(classified, "Detection failed", { call: "detect_profanity", provider: "openai" })).toBe(classified);
     expect(classified.facts).toMatchObject({ reason: "x", call: "detect_profanity", provider: "openai" });
@@ -538,6 +557,42 @@ describe("openAI's intermittent prompt flag", () => {
     expect(APICallError.isInstance(thrownBy(() => rethrowContentPolicyError(openAIError(400, flagMessage), { ...context, provider: "anthropic" })))).toBe(true);
     expect(APICallError.isInstance(thrownBy(() => rethrowContentPolicyError(openAIError(400, "Invalid prompt: too long"), context)))).toBe(true);
     expect(APICallError.isInstance(thrownBy(() => rethrowContentPolicyError(openAIError(500, flagMessage), context)))).toBe(true);
+  });
+});
+
+describe("classifyModelCallError image fetches", () => {
+  const context = { call: "video_evidence", provider: "google", model: "gemini-2.5-flash" };
+  const url = "https://image.mux.com/abc/thumbnail.jpg?time=1";
+
+  function downloadError(statusCode?: number) {
+    return new DownloadError({ url, statusCode, statusText: statusCode ? "status" : undefined });
+  }
+
+  it("codes the AI SDK's failed image download as a Mux media fetch, by status", () => {
+    expect(classifyModelCallError(downloadError(429), context)).toMatchObject({
+      code: "dependency_rate_limited",
+      dependency: "mux_video",
+      transient: true,
+      facts: { call: "video_evidence", provider: "google", model: "gemini-2.5-flash", status: 429, imageFetch: true },
+    });
+    expect(classifyModelCallError(downloadError(404), context)).toMatchObject({ code: "asset_resource_not_found", source: "asset", transient: false });
+    expect(classifyModelCallError(downloadError(403), context)).toMatchObject({ code: "playback_access_denied", transient: false });
+    expect(classifyModelCallError(downloadError(503), context)).toMatchObject({ code: "dependency_server_error", transient: true });
+  });
+
+  it("reads one without a status as no response, and one inside the AI SDK's retries", () => {
+    expect(classifyModelCallError(downloadError(), context)).toMatchObject({ code: "dependency_no_response", transient: true });
+    const retried = new RetryError({ message: "Failed after 3 attempts", reason: "maxRetriesExceeded", errors: [downloadError(429)] });
+    expect(classifyModelCallError(retried, context)).toMatchObject({ code: "dependency_rate_limited" });
+  });
+
+  it("recognizes one revived across a step boundary by its name", () => {
+    const revived = Object.assign(new Error(`Failed to download ${url}: 429 Too Many Requests`), { name: "AI_DownloadError", statusCode: 429 });
+    expect(classifyModelCallError(revived, context)).toMatchObject({ code: "dependency_rate_limited", dependency: "mux_video" });
+  });
+
+  it("keeps the signed URL out of the facts", () => {
+    expect(JSON.stringify(classifyModelCallError(downloadError(429), context)?.facts)).not.toContain("image.mux.com");
   });
 });
 

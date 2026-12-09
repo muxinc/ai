@@ -30,7 +30,7 @@ function thrown(run: () => unknown): unknown {
 
 describe("classifiedErrorOf", () => {
   it("returns a classified error itself, including a non-transient one named FatalError", () => {
-    const fatal = new MuxAiError("Bad request", { type: "validation_error", source: "request", cause: transientFailure() });
+    const fatal = new MuxAiError("Bad request", { code: "invalid_parameter", type: "validation_error", source: "request", cause: transientFailure() });
     expect(fatal.name).toBe("FatalError");
     expect(classifiedErrorOf(fatal)).toBe(fatal);
   });

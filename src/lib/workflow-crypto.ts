@@ -54,7 +54,7 @@ export type Encrypted<T> = EncryptedPayload & { __type?: T };
 function getWebCrypto(): NonNullable<typeof globalThis.crypto> {
   const webCrypto = globalThis.crypto;
   if (!webCrypto || typeof webCrypto.getRandomValues !== "function") {
-    throw internalError("Web Crypto API is required in workflow functions.", { missing: "web_crypto" });
+    throw internalError("Web Crypto API is required in workflow functions.", MUX_AI_ERROR_CODES.RUNTIME_UNSUPPORTED, { missing: "web_crypto" });
   }
   return webCrypto;
 }

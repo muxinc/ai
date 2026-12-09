@@ -167,6 +167,7 @@ describe("getSummaryAndTags classified errors", () => {
 
   it("passes a classified storyboard download failure through without model facts", async () => {
     const failure = new MuxAiError("Failed to download image from Mux (HTTP 404)", {
+      code: "asset_resource_not_found",
       type: "validation_error",
       source: "asset",
       dependency: "mux_video",
