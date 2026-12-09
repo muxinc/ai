@@ -220,12 +220,10 @@ export async function runTextRepairLoop<Usage>(options: RepairOptions<Usage>): P
       return { status: "failed" as const, attempts, reason: call.error, outcome: "call_failed" };
     if (applied.accepted && !overLimit)
       return { status: "valid" as const, content: applied.content, attempts };
-    // Only text that is kept informs the next plan, and only for units still over their cap:
-    // a unit that already fit can grow without being a miss.
+    // Only text that is kept informs the next plan.
     reserve = {};
     if (applied.accepted && options.limits.every(limit => measureGenerateTextLength(applied.content, limit.unit) <= measureGenerateTextLength(content, limit.unit))) {
-      const stillOver = new Set(options.limits.filter(limit => measureGenerateTextLength(applied.content, limit.unit) > limit.value).map(limit => limit.unit));
-      reserve = budgetOvershoot(plan, call.replacements as Record<string, string>, stillOver);
+      reserve = budgetMiss(plan, call.replacements as Record<string, string>, applied.content, options.limits);
       content = applied.content;
     }
   }
@@ -234,17 +232,25 @@ export async function runTextRepairLoop<Usage>(options: RepairOptions<Usage>): P
       { status: "failed" as const, attempts, reason: "Repair budget exhausted without a valid output", outcome: "exhausted" };
 }
 
-/** How far, per unit in `units`, accepted replacements went over their spans' budgets in total. */
-function budgetOvershoot(plan: RepairPlan, replacements: Record<string, string>, units: ReadonlySet<TextLengthLimit["unit"]>): RepairReserve {
-  const overshoot: RepairReserve = {};
-  for (const span of plan.spans) {
-    for (const budget of span.budgets.filter(budget => units.has(budget.unit))) {
-      const over = measureGenerateTextLength(replacements[span.id], budget.unit) - budget.value;
-      if (over > 0)
-        overshoot[budget.unit] = (overshoot[budget.unit] ?? 0) + over;
-    }
+/**
+ * For each unit the kept text is still over its cap in: how far the replacements went over
+ * their spans' budgets in total, net of spans that came in under, and at most how far the text
+ * is still over plus the default headroom. A unit that already fit can grow without being a miss.
+ */
+function budgetMiss(plan: RepairPlan, replacements: Record<string, string>, content: string, limits: readonly TextLengthLimit[]): RepairReserve {
+  const miss: RepairReserve = {};
+  for (const limit of limits) {
+    const over = measureGenerateTextLength(content, limit.unit) - limit.value;
+    if (over <= 0)
+      continue;
+    const net = plan.spans.reduce((sum, span) => {
+      const budget = span.budgets.find(candidate => candidate.unit === limit.unit);
+      return budget ? sum + measureGenerateTextLength(replacements[span.id], limit.unit) - budget.value : sum;
+    }, 0);
+    if (net > 0)
+      miss[limit.unit] = Math.min(net, over + defaultHeadroom(limit));
   }
-  return overshoot;
+  return miss;
 }
 
 /**

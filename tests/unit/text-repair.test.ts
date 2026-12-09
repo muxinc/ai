@@ -169,6 +169,26 @@ describe("bounded text repair", () => {
     expect(generate.mock.calls.map(([plan]) => plan.spans[0].budgets[0].value)).toEqual([18, 18]);
   });
 
+  it("carries the net miss, not the gross overshoot, when replacements miss in both directions", async () => {
+    // Two 20-word paragraphs, cap 30, budgets 13 and 13. The first reply is 8 words over its
+    // budget and the second 3 under: 31 words. The net miss is 5, capped at the 1 word still
+    // over plus 3 of headroom, so the next plan keeps 4 more words free, not the gross 8.
+    const content = `${"word ".repeat(20).trim()}\n\n${"word ".repeat(20).trim()}`;
+    const limits = [{ unit: "words" as const, value: 30 }];
+    const generate = vi.fn(async (plan: RepairPlan) => ({
+      replacements: Object.fromEntries(plan.spans.map((span, index) => [span.id, "word ".repeat(span.budgets[0].value + (index === 0 ? 8 : -3)).trim()])),
+      elapsedMs: 1,
+    }));
+    const result = await runTextRepairLoop({ content, limits, generate });
+    const applied = applyTextRepair(content, result.attempts[0].plan, result.attempts[0].call.replacements as Record<string, string>);
+    if (!applied.accepted)
+      throw new Error("expected the first reply to be kept");
+    const kept = applied.content;
+    expect(result.attempts[0].overLimit).toBeDefined();
+    expect(generate.mock.calls[1][0]).toEqual(planTextRepair(kept, limits, [], { words: 4 }));
+    expect(generate.mock.calls[1][0].spans.map(span => span.budgets[0].value)).toEqual([15, 7]);
+  });
+
   it("ignores a reserve that isn't a finite, positive number", () => {
     const content = "word ".repeat(30).trim();
     const limits = [{ unit: "words" as const, value: 20 }];
