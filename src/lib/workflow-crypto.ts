@@ -358,7 +358,8 @@ export async function decryptFromWorkflow<T>(
   try {
     const decoder = new TextDecoder();
     return JSON.parse(decoder.decode(plaintext)) as T;
-  } catch (error) {
-    throw encryptedPayloadUnreadableError("Failed to parse decrypted payload.", "not_json", {}, error);
+  } catch {
+    // No cause: the parse error quotes the decrypted text, which may be credentials.
+    throw encryptedPayloadUnreadableError("Failed to parse decrypted payload.", "not_json");
   }
 }

@@ -31,6 +31,18 @@ describe("downloadImageAsBase64", () => {
     });
   });
 
+  it("raises a missing base64 encoder as an internal error, not a Mux download failure", async () => {
+    stubFetch(new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/jpeg" } }));
+    vi.stubGlobal("btoa", undefined);
+
+    await expect(downloadImageAsBase64(SIGNED_URL, NO_RETRIES, CLASSIFIED)).rejects.toMatchObject({
+      type: "server_error",
+      source: "internal",
+      transient: false,
+      facts: { missing: "btoa" },
+    });
+  });
+
   it("names the call fetch_image by default", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     stubFetch(new Response("missing", { status: 404, statusText: "Not Found" }));

@@ -98,9 +98,11 @@ await workflows.translateCaptions(assetId, "your-track-id", "es", {
 
 ## Troubleshooting
 
-- `Invalid workflow secret key: expected 32 bytes...`
-  - Key is not valid base64-encoded 32 bytes.
-- `Failed to decrypt workflow credentials...`
-  - Encryption/decryption keys differ, or payload is malformed.
+- `workflow_secret_key_invalid` (`Invalid workflow secret key...`, or `Workflow secret key is required...`)
+  - The key is missing, or isn't base64 for 32 bytes. `reason` says which.
+- `encrypted_payload_unreadable` with `reason: "decrypt_failed"` (`Failed to decrypt workflow payload: wrong key or tampered payload.`)
+  - The encryption and decryption keys differ, or the payload was changed.
+- `encrypted_payload_unreadable` with another `reason` (`malformed`, `unsupported_version`, `unsupported_algorithm`, `not_json`)
+  - The payload isn't one `encryptForWorkflow` produced with this SDK version.
 - `Plaintext workflow credentials are not allowed when using Workflow Dev Kit.`
   - You passed plaintext `credentials` in a workflow runtime. Encrypt first, or rely on env/provider credentials.

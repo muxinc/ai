@@ -91,7 +91,7 @@ export async function downloadImageAsBase64(
   let attemptCount = 0;
   let failure: ImageDownloadFailure | undefined;
 
-  return pRetry(
+  const downloaded = await pRetry(
     async () => {
       attemptCount++;
       failure = undefined;
@@ -132,11 +132,7 @@ export async function downloadImageAsBase64(
           throw new AbortError("Downloaded image is empty");
         }
 
-        // Convert to base64 with data URI prefix
-        const base64Data = `data:${contentType};base64,${bytesToBase64(buffer)}`;
-
         return {
-          base64Data,
           buffer,
           url,
           contentType,
@@ -176,6 +172,8 @@ export async function downloadImageAsBase64(
   ).catch((error: unknown) => {
     throw imageDownloadError(failure, errorOptions.call ?? "fetch_image", error);
   });
+  // Encoded after the download's retries, so a missing encoder fails as our own fault, not Mux's.
+  return { ...downloaded, base64Data: `data:${downloaded.contentType};base64,${bytesToBase64(downloaded.buffer)}` };
 }
 
 /**

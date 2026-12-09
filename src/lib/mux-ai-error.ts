@@ -136,6 +136,8 @@ export const MUX_AI_ERROR_CODES = {
   ENCRYPTED_PAYLOAD_UNREADABLE: "encrypted_payload_unreadable",
   /** Plaintext workflow credentials were passed where they must be encrypted: in a workflow runtime, or with a workflow secret key set. */
   WORKFLOW_CREDENTIALS_UNENCRYPTED: "workflow_credentials_unencrypted",
+  /** The workflow credentials provider the service registered (`setWorkflowCredentialsProvider`) returned something other than an object. Facts: `returnedType`. */
+  WORKFLOW_CREDENTIALS_PROVIDER_INVALID: "workflow_credentials_provider_invalid",
   /** No usable Mux API credentials: none in the workflow credentials or the environment, or a token ID without its secret (or the reverse). Facts: `reason` (`missing`, `incomplete`), `settings` (names only, never values). */
   MUX_CREDENTIALS_MISSING: "mux_credentials_missing",
   /** The Mux playback domain the service running the SDK configured can't be used: not a bare hostname (or, for the older `MUX_IMAGE_URL_OVERRIDE` / `MUX_STREAM_URL_OVERRIDE`, not a bare origin). Facts: `setting` (`muxCustomDomain`, `MUX_CUSTOM_DOMAIN`, `MUX_IMAGE_URL_OVERRIDE`, `MUX_STREAM_URL_OVERRIDE`, or `customDomain` for a domain passed in directly); never its value. */
@@ -268,6 +270,7 @@ export const MUX_AI_ERROR_CATALOG = {
   [MUX_AI_ERROR_CODES.WORKFLOW_SECRET_KEY_INVALID]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
   [MUX_AI_ERROR_CODES.ENCRYPTED_PAYLOAD_UNREADABLE]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
   [MUX_AI_ERROR_CODES.WORKFLOW_CREDENTIALS_UNENCRYPTED]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
+  [MUX_AI_ERROR_CODES.WORKFLOW_CREDENTIALS_PROVIDER_INVALID]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
   [MUX_AI_ERROR_CODES.MUX_CREDENTIALS_MISSING]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
   [MUX_AI_ERROR_CODES.CUSTOM_DOMAIN_INVALID]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
   [MUX_AI_ERROR_CODES.STORAGE_NOT_CONFIGURED]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },

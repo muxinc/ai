@@ -82,16 +82,27 @@ describe("workflow credential errors", () => {
     expect(JSON.stringify((error as { facts: unknown }).facts)).not.toContain("token-id-value");
   });
 
-  it("codes a credentials provider that returns a non-object as invalid_parameter", async () => {
+  it("codes a credentials provider that returns a non-object as the service's configuration, never public", async () => {
     const { resolveWorkflowCredentials, setWorkflowCredentialsProvider } = await importCredentials();
     setWorkflowCredentialsProvider(() => "not credentials" as never);
 
-    await expect(resolveWorkflowCredentials(undefined)).rejects.toMatchObject({
-      code: "invalid_parameter",
-      type: "validation_error",
-      source: "request",
-      transient: false,
-      facts: { parameter: "workflowCredentialsProvider", reason: "not_object" },
+    const error = await resolveWorkflowCredentials(undefined).catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({ code: "workflow_credentials_provider_invalid", ...CONFIGURATION, facts: { returnedType: "string" } });
+    const { toPublicError } = await import("../../src/lib/public-error");
+    expect(toPublicError(error as never)).not.toHaveProperty("code");
+  });
+
+  it("names the setting for an environment key that is set but unusable", async () => {
+    vi.stubEnv("MUX_AI_WORKFLOW_SECRET_KEY", Buffer.alloc(16, 7).toString("base64"));
+    const { encryptForWorkflow } = await import("../../src/lib/workflow-crypto");
+    const encrypted = await encryptForWorkflow({ muxTokenId: "id" }, TEST_WORKFLOW_SECRET_KEY);
+    const { resolveWorkflowCredentials } = await importCredentials();
+
+    await expect(resolveWorkflowCredentials(encrypted)).rejects.toMatchObject({
+      code: "workflow_secret_key_invalid",
+      ...CONFIGURATION,
+      facts: { reason: "wrong_length", length: 16, setting: "MUX_AI_WORKFLOW_SECRET_KEY" },
     });
   });
 

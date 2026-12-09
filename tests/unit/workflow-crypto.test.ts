@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 
+import { gcm } from "@noble/ciphers/aes.js";
 import { describe, expect, it } from "vitest";
 
 import { decryptFromWorkflow, encryptForWorkflow } from "../../src/lib/workflow-crypto";
@@ -29,6 +30,24 @@ describe("workflow crypto helpers", () => {
       transient: false,
       facts: { reason: "decrypt_failed" },
     });
+  });
+
+  it("keeps decrypted text that isn't JSON out of the error and its causes", async () => {
+    const key = Buffer.alloc(32, 4);
+    const iv = Buffer.alloc(12, 5);
+    const sealed = gcm(key, iv).encrypt(new TextEncoder().encode("token=plaintext-secret"));
+    const encrypted = {
+      ...await encryptForWorkflow({ value: 1 }, key),
+      iv: iv.toString("base64"),
+      ciphertext: Buffer.from(sealed.subarray(0, -16)).toString("base64"),
+      tag: Buffer.from(sealed.subarray(-16)).toString("base64"),
+    };
+
+    const error = await decryptFromWorkflow(encrypted, key).catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({ code: "encrypted_payload_unreadable", facts: { reason: "not_json" } });
+    expect(JSON.stringify(error)).not.toContain("plaintext-secret");
+    expect((error as { cause?: unknown }).cause).toBeUndefined();
   });
 
   it("rejects malformed payloads", async () => {

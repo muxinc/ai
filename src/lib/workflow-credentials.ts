@@ -92,12 +92,13 @@ async function resolveProviderCredentials(): Promise<WorkflowCredentials | undef
     return undefined;
   }
 
+  // The service registered the provider, so a bad result is its configuration, not the request.
   if (typeof provided !== "object") {
     throw new MuxAiError("Workflow credentials provider must return an object.", {
-      code: MUX_AI_ERROR_CODES.INVALID_PARAMETER,
-      type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
-      source: MUX_AI_ERROR_SOURCES.REQUEST,
-      facts: { parameter: "workflowCredentialsProvider", reason: "not_object" },
+      code: MUX_AI_ERROR_CODES.WORKFLOW_CREDENTIALS_PROVIDER_INVALID,
+      type: MUX_AI_ERROR_TYPES.SERVER_ERROR,
+      source: MUX_AI_ERROR_SOURCES.INTERNAL,
+      facts: { returnedType: typeof provided },
     });
   }
 
@@ -132,7 +133,13 @@ export async function resolveWorkflowCredentials(
     const decrypted = await decryptFromWorkflow<WorkflowCredentials>(
       credentials,
       getWorkflowSecretKeyFromEnv(),
-    );
+    ).catch((error: unknown) => {
+      // The key came from the environment: name the setting for every reason, as for a missing key.
+      if (MuxAiError.is(error) && error.code === MUX_AI_ERROR_CODES.WORKFLOW_SECRET_KEY_INVALID) {
+        throw workflowSecretKeyInvalidError(error.message, { ...error.facts, setting: "MUX_AI_WORKFLOW_SECRET_KEY" } as Parameters<typeof workflowSecretKeyInvalidError>[1]);
+      }
+      throw error;
+    });
     return { ...resolved, ...decrypted };
   }
 
