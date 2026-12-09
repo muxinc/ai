@@ -162,6 +162,21 @@ describe("bounded text repair", () => {
     expect(generate.mock.calls.map(([plan]) => plan.spans[0].budgets[0].value)).toEqual([3, 3]);
   });
 
+  it("doesn't carry a miss from replacements that were discarded for growing another unit", async () => {
+    const generate = vi.fn(async (_plan: RepairPlan) => ({ replacements: { p_0: "wordyyyy ".repeat(22).trim() }, elapsedMs: 1 }));
+    await runTextRepairLoop({ content: "word ".repeat(30).trim(), limits: [{ unit: "words", value: 20 }, { unit: "characters", value: 400 }], generate });
+    // The reply grew in characters, so it was discarded and the second plan is the first one again.
+    expect(generate.mock.calls.map(([plan]) => plan.spans[0].budgets[0].value)).toEqual([18, 18]);
+  });
+
+  it("ignores a reserve that isn't a finite, positive number", () => {
+    const content = "word ".repeat(30).trim();
+    const limits = [{ unit: "words" as const, value: 20 }];
+    const plain = planTextRepair(content, limits)!;
+    expect(planTextRepair(content, limits, [], { words: Number.NaN })).toEqual(plain);
+    expect(planTextRepair(content, limits, [], { words: -4 })).toEqual(plain);
+  });
+
   it("stops after provider errors and retains reported failed-call usage", async () => {
     const generate = vi.fn(async () => ({ error: "refusal", usage: { tokens: 12 }, elapsedMs: 1 }));
     const result = await runTextRepairLoop({ content: "x".repeat(200), limits: [{ unit: "characters", value: 100 }], generate });

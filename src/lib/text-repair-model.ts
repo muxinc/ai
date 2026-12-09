@@ -7,7 +7,7 @@ import type { ModelCallContext } from "./content-policy-error.ts";
 import { recordModelCallFailure } from "./model-call-diagnostics.ts";
 import { CANARY_TRIPWIRE, NON_DISCLOSURE_CONSTRAINT, promptDedent } from "./prompt-fragments.ts";
 import { getTextRepairProviderOptions } from "./text-repair-capabilities.ts";
-import { repairJsonSchema, runTextRepairLoop } from "./text-repair.ts";
+import { repairJsonSchema, runTextRepairLoop, withMeasuredLengths } from "./text-repair.ts";
 import type { RepairCall, RepairOptions, RepairPlan, RepairResult } from "./text-repair.ts";
 import { getErrorTokenUsage } from "./token-usage.ts";
 
@@ -65,7 +65,7 @@ export function createTextRepairGenerator(options: TextRepairModelOptions) {
           exactly. Retain protected terms. Return only the requested JSON fields,
           using real quotes and line breaks.
         `,
-        prompt: JSON.stringify(plan),
+        prompt: JSON.stringify(withMeasuredLengths(plan)),
         // Preserve usage even when structured output parsing fails afterward.
         onStepFinish: (step) => {
           usage = getErrorTokenUsage(step);

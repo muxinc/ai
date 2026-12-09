@@ -17,6 +17,12 @@ beforeEach(() => {
 });
 
 describe("repair model configuration and defensive output handling", () => {
+  it("sends a plan built without measured lengths with them filled in, as the prompt expects", async () => {
+    await createTextRepairGenerator({ model: createOpenAI({ apiKey: "test" }).responses("gpt-6-luna") })(plan);
+    const sent = JSON.parse(vi.mocked(generateText).mock.calls[0][0].prompt as string);
+    expect(sent.spans[0].lengths).toEqual([{ unit: "characters", value: 11 }]);
+  });
+
   it.each(["gpt-6-luna", "gpt-6-sol", "gpt-5.6-luna", "gpt-5.1"])("uses known capabilities for %s in the reusable adapter", async (modelId) => {
     await createTextRepairGenerator({ model: createOpenAI({ apiKey: "test" }).responses(modelId) })(plan);
     expect(vi.mocked(generateText).mock.calls[0][0]).toMatchObject({

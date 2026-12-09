@@ -39,7 +39,11 @@ function split(content: string) {
 export function planTextRepair(content: string, limits: readonly TextLengthLimit[], protectedTerms: readonly string[] = [], reserve: RepairReserve = {}): RepairPlan | null {
   if (!findGenerateTextLengthViolation(content, [...limits]))
     return null;
-  const headroom = (limit: TextLengthLimit) => defaultHeadroom(limit) + Math.max(0, reserve[limit.unit] ?? 0);
+  const extra = (unit: TextLengthLimit["unit"]) => {
+    const value = reserve[unit] ?? 0;
+    return Number.isFinite(value) ? Math.max(0, Math.ceil(value)) : 0;
+  };
+  const headroom = (limit: TextLengthLimit) => defaultHeadroom(limit) + extra(limit.unit);
   const parts = split(content);
   const ranked = parts.map((text, index) => ({ text, index }))
     .filter(span => span.index % 2 === 0 && span.text.trim())
@@ -216,25 +220,42 @@ export async function runTextRepairLoop<Usage>(options: RepairOptions<Usage>): P
       return { status: "failed" as const, attempts, reason: call.error, outcome: "call_failed" };
     if (applied.accepted && !overLimit)
       return { status: "valid" as const, content: applied.content, attempts };
-    if (applied.accepted)
-      reserve = budgetOvershoot(plan, call.replacements as Record<string, string>);
-    if (applied.accepted && options.limits.every(limit => measureGenerateTextLength(applied.content, limit.unit) <= measureGenerateTextLength(content, limit.unit)))
+    // Only text that is kept informs the next plan, and only for units still over their cap:
+    // a unit that already fit can grow without being a miss.
+    reserve = {};
+    if (applied.accepted && options.limits.every(limit => measureGenerateTextLength(applied.content, limit.unit) <= measureGenerateTextLength(content, limit.unit))) {
+      const stillOver = new Set(options.limits.filter(limit => measureGenerateTextLength(applied.content, limit.unit) > limit.value).map(limit => limit.unit));
+      reserve = budgetOvershoot(plan, call.replacements as Record<string, string>, stillOver);
       content = applied.content;
+    }
   }
   return !findGenerateTextLengthViolation(content, options.limits) ?
       { status: "valid" as const, content, attempts } :
       { status: "failed" as const, attempts, reason: "Repair budget exhausted without a valid output", outcome: "exhausted" };
 }
 
-/** How far, per unit, accepted replacements went over their spans' budgets in total. */
-function budgetOvershoot(plan: RepairPlan, replacements: Record<string, string>): RepairReserve {
+/** How far, per unit in `units`, accepted replacements went over their spans' budgets in total. */
+function budgetOvershoot(plan: RepairPlan, replacements: Record<string, string>, units: ReadonlySet<TextLengthLimit["unit"]>): RepairReserve {
   const overshoot: RepairReserve = {};
   for (const span of plan.spans) {
-    for (const budget of span.budgets) {
+    for (const budget of span.budgets.filter(budget => units.has(budget.unit))) {
       const over = measureGenerateTextLength(replacements[span.id], budget.unit) - budget.value;
       if (over > 0)
         overshoot[budget.unit] = (overshoot[budget.unit] ?? 0) + over;
     }
   }
   return overshoot;
+}
+
+/**
+ * The plan as sent to a model: every span with its measured `lengths`, which the repair prompt
+ * relies on, filled in for a plan built without them.
+ */
+export function withMeasuredLengths(plan: RepairPlan): RepairPlan {
+  return {
+    ...plan,
+    spans: plan.spans.map(span => span.lengths ?
+      span :
+        { ...span, lengths: span.budgets.map(budget => ({ unit: budget.unit, value: measureGenerateTextLength(span.text, budget.unit) })) }),
+  };
 }
