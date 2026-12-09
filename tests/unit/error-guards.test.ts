@@ -75,6 +75,27 @@ describe("a step's error after Workflow DevKit wrapped it", () => {
     expect(error).toMatchObject({ code: "provider_unavailable", usage: { inputTokens: 140, outputTokens: 12, totalTokens: 152 } });
   });
 
+  it("rethrowWithTokenUsage classifies a retries-exhausted wrapper with no cause, keeping the collected usage", () => {
+    const outer = Object.assign(new Error("Step \"step//requestThumbnailModeration\" exceeded max retries (3 retries)"), { name: "FatalError", fatal: true });
+    const error = thrown(() => rethrowWithTokenUsage(outer, [{ inputTokens: 8, outputTokens: 2, totalTokens: 10 }]));
+    expect(error).toBeInstanceOf(MuxAiError);
+    expect(error).toMatchObject({
+      code: "step_attempts_exhausted",
+      type: "server_error",
+      source: "internal",
+      transient: false,
+      retryable: false,
+      facts: { step: "step//requestThumbnailModeration", retries: 3 },
+      usage: { inputTokens: 8, outputTokens: 2, totalTokens: 10 },
+    });
+    expect((error as MuxAiError).cause).toBe(outer);
+  });
+
+  it("rethrowWithTokenUsage rethrows any other unclassified error unchanged", () => {
+    const outer = new Error("socket hang up");
+    expect(thrown(() => rethrowWithTokenUsage(outer, []))).toBe(outer);
+  });
+
   it("getErrorTokenUsage reads the usage the step's error carries", () => {
     expect(getErrorTokenUsage(retriesExhausted(transientFailure()))).toEqual({ inputTokens: 40, outputTokens: 2, totalTokens: 42 });
   });
