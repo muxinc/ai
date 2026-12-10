@@ -2,6 +2,8 @@
 
 import { z } from "zod";
 
+import { normalizeUntrustedUnicode } from "./lib/unicode-normalization.ts";
+
 import "dotenv/config";
 
 function optionalString(description: string, message?: string) {
@@ -64,6 +66,13 @@ const EnvSchema = z.object({
       .min(
         16,
         "MUX_AI_PROMPT_CANARY must be at least 16 characters. The canary is substring-matched against every LLM output; short values produce false-positive leak alerts on legitimate content.",
+      )
+      // A value made largely of fullwidth ASCII or invisible / bidi-control code points
+      // collapses under the normalization the leak detector applies, and a canary that
+      // normalizes to almost nothing matches legitimate model output.
+      .refine(
+        value => normalizeUntrustedUnicode(value).length >= 16,
+        "MUX_AI_PROMPT_CANARY must still be at least 16 characters after NFKC normalization and stripping invisible characters. Use a high-entropy ASCII-leaning value.",
       )
       .optional(),
   ).describe(

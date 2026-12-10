@@ -1,6 +1,7 @@
 import pRetry, { AbortError } from "p-retry";
 
 import { requestIdOf } from "./dependency-error.ts";
+import { isClassifiedError } from "./error-guards.ts";
 import { internalError, MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
 import { muxVideoError } from "./mux-video-errors.ts";
 
@@ -58,7 +59,7 @@ export interface ImageDownloadErrorOptions {
   call?: string;
 }
 
-/** What the last attempt saw, for the classified error once retries run out. */
+/** What a failed attempt saw. */
 type ImageDownloadFailure =
   | { kind: "status"; status: number; requestId?: string } |
   { kind: "invalid"; reason: "not_image" | "empty"; contentType?: string } |
@@ -88,13 +89,14 @@ export async function downloadImageAsBase64(
 ): Promise<ImageDownloadResult> {
   "use step";
   const opts = { ...DEFAULT_OPTIONS, ...options };
+  const call = errorOptions.call ?? "fetch_image";
   let attemptCount = 0;
-  let failure: ImageDownloadFailure | undefined;
 
+  // Each attempt throws its classified error, and whether to retry it is decided from that
+  // error (`transient`), as the step runner decides. The last attempt's error is reported.
   const downloaded = await pRetry(
     async () => {
       attemptCount++;
-      failure = undefined;
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), opts.timeout);
 
@@ -109,27 +111,21 @@ export async function downloadImageAsBase64(
         clearTimeout(timeoutId);
 
         if (!response.ok) {
-          failure = { kind: "status", status: response.status, requestId: requestIdOf(response.headers) };
-          // Don't retry 4xx errors (except 429 rate limiting)
-          if (response.status >= 400 && response.status < 500 && response.status !== 429) {
-            throw new AbortError(`HTTP ${response.status}: ${response.statusText}`);
-          }
-          // eslint-disable-next-line no-restricted-syntax -- A retry signal inside pRetry, classified by imageDownloadError().
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+          throw imageDownloadError({ kind: "status", status: response.status, requestId: requestIdOf(response.headers) }, call);
         }
 
+        // A reply that isn't an image is transient, so the step runner retries it, but this
+        // loop stops at the first one, as it always has (AbortError).
         const contentType = response.headers.get("content-type");
         if (!contentType?.startsWith("image/")) {
-          failure = { kind: "invalid", reason: "not_image", ...(contentType && { contentType: contentType.slice(0, 100) }) };
-          throw new AbortError(`Invalid content type: ${contentType}. Expected image/*`);
+          throw new AbortError(imageDownloadError({ kind: "invalid", reason: "not_image", ...(contentType && { contentType: contentType.slice(0, 100) }) }, call));
         }
 
         const arrayBuffer = await response.arrayBuffer();
         const buffer = new Uint8Array(arrayBuffer);
 
         if (buffer.length === 0) {
-          failure = { kind: "invalid", reason: "empty" };
-          throw new AbortError("Downloaded image is empty");
+          throw new AbortError(imageDownloadError({ kind: "invalid", reason: "empty" }, call));
         }
 
         return {
@@ -142,18 +138,12 @@ export async function downloadImageAsBase64(
       } catch (error) {
         clearTimeout(timeoutId);
 
-        // If it's an AbortError (non-retryable), re-throw it
-        if (error instanceof AbortError) {
+        if (error instanceof AbortError || isClassifiedError(error)) {
           throw error;
         }
 
-        // For network errors, timeout errors, etc., wrap in retryable error
-        failure ??= { kind: "no_response", timedOut: error instanceof Error && error.name === "AbortError" };
-        const message = !(error instanceof Error) ?
-          "Unknown download error" :
-          error.name === "AbortError" ? `Request timeout after ${opts.timeout}ms` : `Download failed: ${error.message}`;
-        // eslint-disable-next-line no-restricted-syntax -- A retry signal inside pRetry, classified by imageDownloadError().
-        throw new Error(message);
+        // A network error, the timeout, or the body dropping while it's read: retried.
+        throw imageDownloadError({ kind: "no_response", timedOut: error instanceof Error && error.name === "AbortError" }, call, error);
       }
     },
     {
@@ -162,6 +152,7 @@ export async function downloadImageAsBase64(
       maxTimeout: opts.maxRetryDelay,
       factor: opts.exponentialBackoff ? 2 : 1,
       randomize: true, // Add jitter to prevent thundering herd
+      shouldRetry: ({ error }) => isClassifiedError(error) && error.transient,
       onFailedAttempt: (error) => {
         console.warn(`Image download attempt ${error.attemptNumber} failed for ${url}`);
         if (error.retriesLeft > 0) {
@@ -169,26 +160,24 @@ export async function downloadImageAsBase64(
         }
       },
     },
-  ).catch((error: unknown) => {
-    throw imageDownloadError(failure, errorOptions.call ?? "fetch_image", error);
-  });
+  );
   // Encoded after the download's retries, so a missing encoder fails as our own fault, not Mux's.
   return { ...downloaded, base64Data: `data:${downloaded.contentType};base64,${bytesToBase64(downloaded.buffer)}` };
 }
 
 /**
- * The classified error for a download whose retries ran out. The URL may carry a
- * signed token, so it stays out of the message and facts.
+ * The classified error for a failed attempt. The URL may carry a signed token, so it
+ * stays out of the message and facts.
  */
-function imageDownloadError(failure: ImageDownloadFailure | undefined, call: string, cause: unknown): MuxAiError {
-  if (failure?.kind === "status") {
+function imageDownloadError(failure: ImageDownloadFailure, call: string, cause?: unknown): MuxAiError {
+  if (failure.kind === "status") {
     return muxVideoError(`Failed to download image from Mux (HTTP ${failure.status})`, {
       call,
       status: failure.status,
       requestId: failure.requestId,
     });
   }
-  if (failure?.kind === "invalid") {
+  if (failure.kind === "invalid") {
     return new MuxAiError(
       failure.reason === "empty" ? "Mux returned an empty image." : `Mux returned ${failure.contentType ?? "no content type"} instead of an image.`,
       {
@@ -202,8 +191,8 @@ function imageDownloadError(failure: ImageDownloadFailure | undefined, call: str
   }
   // No response (a network failure or the timeout): transient, and a timeout_error when it timed out.
   return muxVideoError(
-    failure?.timedOut ? "Image download from Mux timed out" : "Failed to download image from Mux",
-    { call, cause, timedOut: failure?.timedOut },
+    failure.timedOut ? "Image download from Mux timed out" : "Failed to download image from Mux",
+    { call, cause, timedOut: failure.timedOut },
   );
 }
 

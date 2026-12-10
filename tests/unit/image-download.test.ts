@@ -122,6 +122,24 @@ describe("downloadImageAsBase64", () => {
       facts: { call: "fetch_storyboard", reason, ...facts },
     });
   });
+
+  it.each([
+    ["a 404", new Response("missing", { status: 404 }), 1],
+    ["a 408", new Response("timeout", { status: 408 }), 3],
+    ["a 429", new Response("slow down", { status: 429 }), 3],
+    ["a 503", new Response("down", { status: 503 }), 3],
+    ["a network failure", new TypeError("fetch failed"), 3],
+    // Transient, so the step runner retries it, but the download stops at the first one.
+    ["a non-image reply", new Response("<html></html>", { headers: { "content-type": "text/html" } }), 1],
+  ] as const)("retries %s in the download's own loop only when its error is transient", async (_, response, attempts) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    stubFetch(response);
+
+    const error = await downloadImageAsBase64(SIGNED_URL, { retries: 2, retryDelay: 1, maxRetryDelay: 1 }, CLASSIFIED).catch(e => e);
+
+    expect(error).toBeInstanceOf(MuxAiError);
+    expect(fetch).toHaveBeenCalledTimes(attempts);
+  });
 });
 
 describe("downloadImagesAsBase64", () => {
