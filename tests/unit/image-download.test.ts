@@ -31,6 +31,18 @@ describe("downloadImageAsBase64", () => {
     });
   });
 
+  it("raises a missing base64 encoder as an internal error, not a Mux download failure", async () => {
+    stubFetch(new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/jpeg" } }));
+    vi.stubGlobal("btoa", undefined);
+
+    await expect(downloadImageAsBase64(SIGNED_URL, NO_RETRIES, CLASSIFIED)).rejects.toMatchObject({
+      type: "server_error",
+      source: "internal",
+      transient: false,
+      facts: { missing: "btoa" },
+    });
+  });
+
   it("names the call fetch_image by default", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     stubFetch(new Response("missing", { status: 404, statusText: "Not Found" }));
@@ -109,6 +121,27 @@ describe("downloadImageAsBase64", () => {
       retryable: true,
       facts: { call: "fetch_storyboard", reason, ...facts },
     });
+  });
+
+  it.each([
+    ["a 404", new Response("missing", { status: 404 }), 1],
+    ["a 408", new Response("timeout", { status: 408 }), 3],
+    ["a 429", new Response("slow down", { status: 429 }), 3],
+    ["a 503", new Response("down", { status: 503 }), 3],
+    ["a network failure", new TypeError("fetch failed"), 3],
+    // Transient, so the step runner retries it, but the download stops at the first one.
+    ["a non-image reply", new Response("<html></html>", { headers: { "content-type": "text/html" } }), 1],
+  ] as const)("retries %s in the download's own loop only when its error is transient", async (_, response, attempts) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    stubFetch(response);
+
+    const error = await downloadImageAsBase64(SIGNED_URL, { retries: 2, retryDelay: 1, maxRetryDelay: 1 }, CLASSIFIED).catch(e => e);
+
+    expect(error).toBeInstanceOf(MuxAiError);
+    expect(fetch).toHaveBeenCalledTimes(attempts);
+    // Only retried failures are logged, and never with the URL's signed token.
+    expect(warn).toHaveBeenCalledTimes(attempts === 1 ? 0 : attempts + attempts - 1);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("secret-token");
   });
 });
 

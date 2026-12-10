@@ -736,7 +736,12 @@ export function replaceCueText(cueBlock: string, translatedText: string): string
   const timingLineIndex = lines.findIndex(line => line.includes("-->"));
 
   if (timingLineIndex === -1) {
-    throw new Error("Cue block is missing a timestamp line");
+    throw new MuxAiError("Cue block is missing a timestamp line", {
+      code: MUX_AI_ERROR_CODES.INVALID_PARAMETER,
+      type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
+      source: MUX_AI_ERROR_SOURCES.REQUEST,
+      facts: { parameter: "cueBlock", reason: "invalid_format", format: "a VTT cue block with a timing line", inputs: ["cueBlock"] },
+    });
   }
 
   const headerLines = lines.slice(0, timingLineIndex + 1);
@@ -753,8 +758,14 @@ export function buildVttFromTranslatedCueBlocks(
   translatedTexts: string[],
   preamble: string = "WEBVTT",
 ): string {
+  // translate-captions checks the count first; this guards direct callers.
   if (cueBlocks.length !== translatedTexts.length) {
-    throw new Error(`Expected ${cueBlocks.length} translated cues, received ${translatedTexts.length}`);
+    throw new MuxAiError(`Expected ${cueBlocks.length} translated cues, received ${translatedTexts.length}`, {
+      code: MUX_AI_ERROR_CODES.INVALID_PARAMETER,
+      type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
+      source: MUX_AI_ERROR_SOURCES.REQUEST,
+      facts: { parameter: "translatedTexts", reason: "invalid_format", format: `one entry per cue block (${cueBlocks.length})`, count: translatedTexts.length, inputs: ["translatedTexts"] },
+    });
   }
 
   return buildVttFromCueBlocks(

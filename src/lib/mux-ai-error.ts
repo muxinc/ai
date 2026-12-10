@@ -130,7 +130,19 @@ export const MUX_AI_ERROR_CODES = {
   STATIC_RENDITION_UNSUPPORTED: "static_rendition_unsupported",
   /** Signed playback needs signing keys the service running the SDK didn't provide. */
   SIGNING_CREDENTIALS_MISSING: "signing_credentials_missing",
-  /** Storage is needed but the service running the SDK didn't configure it. */
+  /** The workflow secret key can't be used: missing, not base64, or not 32 bytes. Facts: `reason` (`missing`, `not_base64`, `empty`, `wrong_length`), `length` for `wrong_length`, and `setting` (`MUX_AI_WORKFLOW_SECRET_KEY`) when the SDK read it from the environment; never the key. */
+  WORKFLOW_SECRET_KEY_INVALID: "workflow_secret_key_invalid",
+  /** An encrypted workflow payload (e.g. credentials from `encryptForWorkflow`) can't be read. Facts: `reason` (`malformed`, `unsupported_version`, `unsupported_algorithm`, `decrypt_failed` for a different key or a tampered payload, `not_json`), and for `malformed` the `field` (`iv`, `tag`, `ciphertext`) and `problem` (`missing`, `not_base64`, `empty`, `wrong_length`); never the payload. */
+  ENCRYPTED_PAYLOAD_UNREADABLE: "encrypted_payload_unreadable",
+  /** Plaintext workflow credentials were passed where they must be encrypted: in a workflow runtime, or with a workflow secret key set. */
+  WORKFLOW_CREDENTIALS_UNENCRYPTED: "workflow_credentials_unencrypted",
+  /** The workflow credentials provider the service registered (`setWorkflowCredentialsProvider`) returned something other than an object. Facts: `returnedType`. */
+  WORKFLOW_CREDENTIALS_PROVIDER_INVALID: "workflow_credentials_provider_invalid",
+  /** No usable Mux API credentials: none in the workflow credentials or the environment, or a token ID without its secret (or the reverse). Facts: `reason` (`missing`, `incomplete`), `settings` (names only, never values). */
+  MUX_CREDENTIALS_MISSING: "mux_credentials_missing",
+  /** The Mux playback domain the service running the SDK configured can't be used: not a bare hostname (or, for the older `MUX_IMAGE_URL_OVERRIDE` / `MUX_STREAM_URL_OVERRIDE`, not a bare origin). Facts: `setting` (`muxCustomDomain`, `MUX_CUSTOM_DOMAIN`, `MUX_IMAGE_URL_OVERRIDE`, `MUX_STREAM_URL_OVERRIDE`, or `customDomain` for a domain passed in directly); never its value. */
+  CUSTOM_DOMAIN_INVALID: "custom_domain_invalid",
+  /** Storage is needed but the service running the SDK didn't configure it, or configured an S3 endpoint the SDK won't use. Facts: `missing` (the settings not set; names only), or `reason` (`endpoint_invalid`, `endpoint_insecure`, `endpoint_not_allowed`) and `settings` (the settings to fix; names only, never values). */
   STORAGE_NOT_CONFIGURED: "storage_not_configured",
   /** The model provider the request uses isn't configured by the service running the SDK: no API key, no default model, or no usable endpoint URL. Facts: `provider`, `reason` (`api_key_missing`, `model_missing`, `base_url_missing`, `base_url_unsupported`), `settings` (the environment variables and workflow credential fields that configure it; names only, never values). */
   PROVIDER_NOT_CONFIGURED: "provider_not_configured",
@@ -138,6 +150,22 @@ export const MUX_AI_ERROR_CODES = {
   MODEL_UNSUPPORTED: "model_unsupported",
   /** A track write failed, but the opted-in result carried no classified error: a bug in the SDK's track-write path. Facts: `reason`, the raw failure's message. */
   TRACK_WRITE_UNCLASSIFIED: "track_write_unclassified",
+  /** A workflow failed with an error nothing classified: a failure the SDK's own code didn't anticipate. Facts: the workflow's facts for the failed operation (`call`, the ids it worked on). */
+  WORKFLOW_FAILURE_UNCLASSIFIED: "workflow_failure_unclassified",
+  /** A model call failed in a way no model-call rule recognizes: not a provider answer, unusable output or a fetch of an image in the prompt. Facts: `call`, `provider`, `model`. */
+  MODEL_CALL_UNCLASSIFIED: "model_call_unclassified",
+  /** A Workflow DevKit step used up its attempts and Workflow DevKit attached no cause: its attempts were stopped from outside (e.g. by the function's time limit), or an earlier attempt's error couldn't be read back. Facts: `step`, `retries`. */
+  STEP_ATTEMPTS_EXHAUSTED: "step_attempts_exhausted",
+  /** A classified error that crossed a step boundary couldn't be read back at all (a defensive fallback: malformed records are read with fallbacks instead). */
+  ERROR_RECORD_UNREADABLE: "error_record_unreadable",
+  /** The JavaScript runtime lacks an API the SDK needs. Facts: `missing` (`btoa`, `web_crypto`). */
+  RUNTIME_UNSUPPORTED: "runtime_unsupported",
+  /** An evaluation setting can't be used. Facts: `setting`, `reason` (`invalid_format`, `provider_unsupported`, `model_unsupported`), `provider` for `model_unsupported`. */
+  EVAL_CONFIG_INVALID: "eval_config_invalid",
+  /** The SDK has no pricing for a model it reports costs for. Facts: `model`. */
+  MODEL_PRICING_MISSING: "model_pricing_missing",
+  /** Code the SDK's own invariants make unreachable was reached. Facts: `what`, and the unexpected `value` when there is one. */
+  UNREACHABLE_STATE: "unreachable_state",
   /** Mux answered a track create without a track id. The track may exist, so it isn't step-retried. Facts: `call`, `assetId`. */
   TRACK_ID_MISSING: "track_id_missing",
   /** Mux answered an image download with something other than a non-empty image. Facts: `call`, `reason` (`not_image`, `empty`), `contentType`. */
@@ -255,11 +283,25 @@ export const MUX_AI_ERROR_CATALOG = {
   [MUX_AI_ERROR_CODES.STATIC_RENDITION_UNSUPPORTED]: { type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR, source: MUX_AI_ERROR_SOURCES.ASSET },
   // The configuration of the service running the SDK.
   [MUX_AI_ERROR_CODES.SIGNING_CREDENTIALS_MISSING]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
+  [MUX_AI_ERROR_CODES.WORKFLOW_SECRET_KEY_INVALID]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
+  [MUX_AI_ERROR_CODES.ENCRYPTED_PAYLOAD_UNREADABLE]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
+  [MUX_AI_ERROR_CODES.WORKFLOW_CREDENTIALS_UNENCRYPTED]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
+  [MUX_AI_ERROR_CODES.WORKFLOW_CREDENTIALS_PROVIDER_INVALID]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
+  [MUX_AI_ERROR_CODES.MUX_CREDENTIALS_MISSING]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
+  [MUX_AI_ERROR_CODES.CUSTOM_DOMAIN_INVALID]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
   [MUX_AI_ERROR_CODES.STORAGE_NOT_CONFIGURED]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
   [MUX_AI_ERROR_CODES.PROVIDER_NOT_CONFIGURED]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
   [MUX_AI_ERROR_CODES.ASSET_SNAPSHOT_MISMATCH]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
   // The SDK's own bug: never expected.
   [MUX_AI_ERROR_CODES.TRACK_WRITE_UNCLASSIFIED]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
+  [MUX_AI_ERROR_CODES.WORKFLOW_FAILURE_UNCLASSIFIED]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
+  [MUX_AI_ERROR_CODES.MODEL_CALL_UNCLASSIFIED]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
+  [MUX_AI_ERROR_CODES.STEP_ATTEMPTS_EXHAUSTED]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
+  [MUX_AI_ERROR_CODES.ERROR_RECORD_UNREADABLE]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
+  [MUX_AI_ERROR_CODES.RUNTIME_UNSUPPORTED]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
+  [MUX_AI_ERROR_CODES.EVAL_CONFIG_INVALID]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
+  [MUX_AI_ERROR_CODES.MODEL_PRICING_MISSING]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
+  [MUX_AI_ERROR_CODES.UNREACHABLE_STATE]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
   [MUX_AI_ERROR_CODES.TRANSLATION_CHUNK_UNSPLITTABLE]: { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL },
   [MUX_AI_ERROR_CODES.CAPTION_TRACK_LANGUAGE_MISSING]: { type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR, source: MUX_AI_ERROR_SOURCES.ASSET },
   // The track may exist, so a step retry could duplicate it; the job stays retryable.
@@ -438,14 +480,12 @@ export type MuxAiSiteDependencyCode = {
 export const MUX_AI_DEPENDENCY_STATUS_CODE_VALUES: readonly MuxAiDependencyStatusCode[] = Object.values(MUX_AI_DEPENDENCY_STATUS_CODES);
 
 /**
- * How a site classifies an error: always a type and source (with the dependency for an
- * `upstream` failure), plus a code when the condition has one, plus what varies. With a
- * catalog type (`TCatalog`), a code accepts only the type, source and dependency its
- * catalog entry implies.
+ * How a site classifies an error: always a code, its type and source (with the dependency
+ * for an `upstream` failure), plus what varies. With a catalog type (`TCatalog`), a code
+ * accepts only the type, source and dependency its catalog entry implies.
  */
 export type ClassifiedErrorInit<TType extends string, TCode extends string, TDependency extends string, TCatalog extends Readonly<Record<string, ErrorCatalogEntry>> = never> = (
-  ([TCatalog] extends [never] ? ({ code: TCode; type: TType } & SourceAndDependency<TDependency>) : CodedClassification<TCatalog, TDependency>) |
-  ({ code?: never; type: TType } & SourceAndDependency<TDependency>)
+  [TCatalog] extends [never] ? ({ code: TCode; type: TType } & SourceAndDependency<TDependency>) : CodedClassification<TCatalog, TDependency>
 ) & {
   facts?: MuxAiErrorFacts;
   /**
@@ -465,7 +505,7 @@ export type ClassifiedErrorInit<TType extends string, TCode extends string, TDep
   cause?: unknown;
 };
 
-/** How a site classifies a `MuxAiError`: a catalog code with what it implies, or no code. */
+/** How a site classifies a `MuxAiError`: a catalog code with what it implies. */
 export type MuxAiErrorInit = ClassifiedErrorInit<MuxAiErrorType, MuxAiErrorCode, MuxAiErrorDependency, typeof MUX_AI_ERROR_CATALOG>;
 
 /**
@@ -763,7 +803,11 @@ export class MuxAiError extends ClassifiedError<MuxAiErrorType, MuxAiErrorCode, 
       });
       return error;
     } catch {
-      return new MuxAiError("Unknown error", { type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL });
+      return new MuxAiError("Unknown error", {
+        code: MUX_AI_ERROR_CODES.ERROR_RECORD_UNREADABLE,
+        type: MUX_AI_ERROR_TYPES.SERVER_ERROR,
+        source: MUX_AI_ERROR_SOURCES.INTERNAL,
+      });
     }
   }
 }
@@ -882,12 +926,14 @@ export function wrapError(error: unknown, message: string, facts?: MuxAiErrorFac
     }
     throw error;
   }
-  const wrapped = new MuxAiError(`${message}: ${scrubDetail(extractErrorDetail(error), message)}`, {
-    type: MUX_AI_ERROR_TYPES.SERVER_ERROR,
-    source: MUX_AI_ERROR_SOURCES.INTERNAL,
-    facts,
-    cause: error,
-  });
+  const wrapped = stepAttemptsExhaustedError(error, facts) ??
+    new MuxAiError(`${message}: ${scrubDetail(extractErrorDetail(error), message)}`, {
+      code: MUX_AI_ERROR_CODES.WORKFLOW_FAILURE_UNCLASSIFIED,
+      type: MUX_AI_ERROR_TYPES.SERVER_ERROR,
+      source: MUX_AI_ERROR_SOURCES.INTERNAL,
+      facts,
+      cause: error,
+    });
   // Carry `usage` through wrapping so failed workflows still report tokens burned.
   if (usage) {
     wrapped.usage = usage;
@@ -896,21 +942,70 @@ export function wrapError(error: unknown, message: string, facts?: MuxAiErrorFac
 }
 
 /**
+ * The message Workflow DevKit gives a step that used up its attempts, with the retries made.
+ * It attaches no cause when it counts attempts before running one (attempts stopped from
+ * outside can't report an error), and only on a best-effort basis otherwise.
+ */
+const STEP_ATTEMPTS_EXHAUSTED_MESSAGE = /^Step "([^"]+)" exceeded max retries \((\d+) retr(?:y|ies)\)/;
+
+/**
+ * Workflow DevKit's error for a step that used up its attempts with no cause attached, as a
+ * classified error: `step_attempts_exhausted`, naming the step and the retries made. Its
+ * attempts were stopped from outside (e.g. by the function's time limit), or an earlier
+ * attempt's error couldn't be read back, so there's nothing else to classify. Not retryable,
+ * like any internal failure: a step stopped by its time limit is stopped again on an unchanged
+ * resubmission. Matched by message, the only signal Workflow DevKit gives, and duck-typed, as
+ * the error may come from another realm. Returns `undefined` for anything else, including the
+ * same message with a cause (classify that cause instead).
+ */
+export function stepAttemptsExhaustedError(error: unknown, facts?: MuxAiErrorFacts): MuxAiError | undefined {
+  if (typeof error !== "object" || error === null) {
+    return undefined;
+  }
+  const { message, cause } = error as { message?: unknown; cause?: unknown };
+  if (typeof message !== "string" || cause !== undefined) {
+    return undefined;
+  }
+  const match = STEP_ATTEMPTS_EXHAUSTED_MESSAGE.exec(message);
+  if (!match) {
+    return undefined;
+  }
+  return new MuxAiError(message, {
+    code: MUX_AI_ERROR_CODES.STEP_ATTEMPTS_EXHAUSTED,
+    type: MUX_AI_ERROR_TYPES.SERVER_ERROR,
+    source: MUX_AI_ERROR_SOURCES.INTERNAL,
+    facts: { ...facts, step: match[1], retries: Number(match[2]) },
+    cause: error,
+  });
+}
+
+/**
+ * The codes for this code's own failures: those whose catalog entry is `server_error` /
+ * `internal`, except the codes a dependency's failure takes (`siteDependency`), which need
+ * a `dependency`.
+ */
+export type MuxAiInternalErrorCode = {
+  [C in MuxAiErrorCode]: typeof MUX_AI_ERROR_CATALOG[C] extends { siteDependency: true } ? never :
+    typeof MUX_AI_ERROR_CATALOG[C] extends { type: typeof MUX_AI_ERROR_TYPES.SERVER_ERROR; source: typeof MUX_AI_ERROR_SOURCES.INTERNAL } ? C : never;
+}[MuxAiErrorCode];
+
+/**
  * This code's own failure: a broken invariant, an unexpected shape it produced, or
  * an in-process library throwing. Use it instead of `throw new Error(...)`.
  */
-export function internalError(message: string, facts?: MuxAiErrorFacts, cause?: unknown): MuxAiError {
+export function internalError(message: string, code: MuxAiInternalErrorCode, facts?: MuxAiErrorFacts, cause?: unknown): MuxAiError {
   return new MuxAiError(message, {
+    code,
     type: MUX_AI_ERROR_TYPES.SERVER_ERROR,
     source: MUX_AI_ERROR_SOURCES.INTERNAL,
     facts,
     cause,
-  });
+  } as MuxAiErrorInit);
 }
 
 /** Exhaustiveness guard for switch statements over closed unions. */
 export function assertNever(value: never, what = "value"): never {
-  throw internalError(`Unexpected ${what}: ${String(value)}`, { what, value: unexpectedValueFact(value) });
+  throw internalError(`Unexpected ${what}: ${String(value)}`, MUX_AI_ERROR_CODES.UNREACHABLE_STATE, { what, value: unexpectedValueFact(value) });
 }
 
 /** The unexpected value as a fact: a short primitive as is, anything else by its type. */

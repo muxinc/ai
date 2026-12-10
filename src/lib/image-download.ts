@@ -1,7 +1,8 @@
 import pRetry, { AbortError } from "p-retry";
 
 import { requestIdOf } from "./dependency-error.ts";
-import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
+import { isClassifiedError } from "./error-guards.ts";
+import { internalError, MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError, stripUrlQueries } from "./mux-ai-error.ts";
 import { muxVideoError } from "./mux-video-errors.ts";
 
 const BASE64_CHUNK_SIZE = 0x8000;
@@ -16,7 +17,7 @@ function bytesToBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(...chunk);
   }
   if (typeof globalThis.btoa !== "function") {
-    throw new TypeError("Base64 encoder is not available in this environment.");
+    throw internalError("Base64 encoder is not available in this environment.", MUX_AI_ERROR_CODES.RUNTIME_UNSUPPORTED, { missing: "btoa" });
   }
   return globalThis.btoa(binary);
 }
@@ -49,17 +50,6 @@ export interface ImageDownloadResult {
   attempts: number;
 }
 
-export interface AnthropicFileUploadResult {
-  /** Anthropic Files API file ID */
-  fileId: string;
-  /** Original image URL */
-  url: string;
-  /** Content type of the uploaded image */
-  contentType: string;
-  /** Size of the uploaded image in bytes */
-  sizeBytes: number;
-}
-
 /**
  * How a failed download is classified. Every caller downloads a Mux image (a storyboard
  * or thumbnail), so failures are Mux Video's, named by `call`.
@@ -69,7 +59,7 @@ export interface ImageDownloadErrorOptions {
   call?: string;
 }
 
-/** What the last attempt saw, for the classified error once retries run out. */
+/** What a failed attempt saw. */
 type ImageDownloadFailure =
   | { kind: "status"; status: number; requestId?: string } |
   { kind: "invalid"; reason: "not_image" | "empty"; contentType?: string } |
@@ -99,13 +89,15 @@ export async function downloadImageAsBase64(
 ): Promise<ImageDownloadResult> {
   "use step";
   const opts = { ...DEFAULT_OPTIONS, ...options };
+  const call = errorOptions.call ?? "fetch_image";
   let attemptCount = 0;
-  let failure: ImageDownloadFailure | undefined;
 
-  return pRetry(
+  // Each attempt throws its classified error, retried only when it's transient, as the step
+  // runner decides; anything else is wrapped in an AbortError, which stops the download.
+  // The last attempt's error is the one reported.
+  const downloaded = await pRetry(
     async () => {
       attemptCount++;
-      failure = undefined;
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), opts.timeout);
 
@@ -120,33 +112,24 @@ export async function downloadImageAsBase64(
         clearTimeout(timeoutId);
 
         if (!response.ok) {
-          failure = { kind: "status", status: response.status, requestId: requestIdOf(response.headers) };
-          // Don't retry 4xx errors (except 429 rate limiting)
-          if (response.status >= 400 && response.status < 500 && response.status !== 429) {
-            throw new AbortError(`HTTP ${response.status}: ${response.statusText}`);
-          }
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+          throw imageDownloadError({ kind: "status", status: response.status, requestId: requestIdOf(response.headers) }, call);
         }
 
+        // A reply that isn't an image is transient, so the step runner retries it, but this
+        // loop stops at the first one, as it always has (AbortError).
         const contentType = response.headers.get("content-type");
         if (!contentType?.startsWith("image/")) {
-          failure = { kind: "invalid", reason: "not_image", ...(contentType && { contentType: contentType.slice(0, 100) }) };
-          throw new AbortError(`Invalid content type: ${contentType}. Expected image/*`);
+          throw new AbortError(imageDownloadError({ kind: "invalid", reason: "not_image", ...(contentType && { contentType: contentType.slice(0, 100) }) }, call));
         }
 
         const arrayBuffer = await response.arrayBuffer();
         const buffer = new Uint8Array(arrayBuffer);
 
         if (buffer.length === 0) {
-          failure = { kind: "invalid", reason: "empty" };
-          throw new AbortError("Downloaded image is empty");
+          throw new AbortError(imageDownloadError({ kind: "invalid", reason: "empty" }, call));
         }
 
-        // Convert to base64 with data URI prefix
-        const base64Data = `data:${contentType};base64,${bytesToBase64(buffer)}`;
-
         return {
-          base64Data,
           buffer,
           url,
           contentType,
@@ -156,21 +139,15 @@ export async function downloadImageAsBase64(
       } catch (error) {
         clearTimeout(timeoutId);
 
-        // If it's an AbortError (non-retryable), re-throw it
         if (error instanceof AbortError) {
           throw error;
         }
 
-        // For network errors, timeout errors, etc., wrap in retryable error
-        failure ??= { kind: "no_response", timedOut: error instanceof Error && error.name === "AbortError" };
-        if (error instanceof Error) {
-          if (error.name === "AbortError") {
-            throw new Error(`Request timeout after ${opts.timeout}ms`);
-          }
-          throw new Error(`Download failed: ${error.message}`);
-        }
-
-        throw new Error("Unknown download error");
+        // A network error, the timeout, or the body dropping while it's read is no response.
+        const classified = isClassifiedError(error) ?
+          error :
+            imageDownloadError({ kind: "no_response", timedOut: error instanceof Error && error.name === "AbortError" }, call, error);
+        throw classified.transient ? classified : new AbortError(classified);
       }
     },
     {
@@ -180,30 +157,31 @@ export async function downloadImageAsBase64(
       factor: opts.exponentialBackoff ? 2 : 1,
       randomize: true, // Add jitter to prevent thundering herd
       onFailedAttempt: (error) => {
-        console.warn(`Image download attempt ${error.attemptNumber} failed for ${url}`);
+        // Without the query, which can carry a signed playback token.
+        console.warn(`Image download attempt ${error.attemptNumber} failed for ${stripUrlQueries(url)}`);
         if (error.retriesLeft > 0) {
           console.warn(`Retrying... (${error.retriesLeft} attempts left)`);
         }
       },
     },
-  ).catch((error: unknown) => {
-    throw imageDownloadError(failure, errorOptions.call ?? "fetch_image", error);
-  });
+  );
+  // Encoded after the download's retries, so a missing encoder fails as our own fault, not Mux's.
+  return { ...downloaded, base64Data: `data:${downloaded.contentType};base64,${bytesToBase64(downloaded.buffer)}` };
 }
 
 /**
- * The classified error for a download whose retries ran out. The URL may carry a
- * signed token, so it stays out of the message and facts.
+ * The classified error for a failed attempt. The URL may carry a signed token, so it
+ * stays out of the message and facts.
  */
-function imageDownloadError(failure: ImageDownloadFailure | undefined, call: string, cause: unknown): MuxAiError {
-  if (failure?.kind === "status") {
+function imageDownloadError(failure: ImageDownloadFailure, call: string, cause?: unknown): MuxAiError {
+  if (failure.kind === "status") {
     return muxVideoError(`Failed to download image from Mux (HTTP ${failure.status})`, {
       call,
       status: failure.status,
       requestId: failure.requestId,
     });
   }
-  if (failure?.kind === "invalid") {
+  if (failure.kind === "invalid") {
     return new MuxAiError(
       failure.reason === "empty" ? "Mux returned an empty image." : `Mux returned ${failure.contentType ?? "no content type"} instead of an image.`,
       {
@@ -217,8 +195,8 @@ function imageDownloadError(failure: ImageDownloadFailure | undefined, call: str
   }
   // No response (a network failure or the timeout): transient, and a timeout_error when it timed out.
   return muxVideoError(
-    failure?.timedOut ? "Image download from Mux timed out" : "Failed to download image from Mux",
-    { call, cause, timedOut: failure?.timedOut },
+    failure.timedOut ? "Image download from Mux timed out" : "Failed to download image from Mux",
+    { call, cause, timedOut: failure.timedOut },
   );
 }
 
@@ -248,61 +226,4 @@ export async function downloadImagesAsBase64(
   }
 
   return results;
-}
-
-/**
- * Uploads an image to Anthropic Files API for use in messages
- *
- * @param url - The image URL to download and upload
- * @param anthropicApiKey - Anthropic API key
- * @param options - Download configuration options
- * @returns Promise resolving to AnthropicFileUploadResult with file ID and metadata
- * @throws Error if download or upload fails
- */
-export async function uploadImageToAnthropicFiles(
-  url: string,
-  anthropicApiKey: string,
-  options: ImageDownloadOptions = {},
-): Promise<AnthropicFileUploadResult> {
-  "use step";
-  // First download the image
-  const downloadResult = await downloadImageAsBase64(url, options);
-
-  // Create form data for Files API upload
-  const formData = new FormData();
-
-  // Create a Blob from the buffer for form data
-  const imageBlob = new Blob([downloadResult.buffer], {
-    type: downloadResult.contentType,
-  });
-
-  // Get file extension from content type
-  const extension = downloadResult.contentType.split("/")[1] || "png";
-  formData.append("file", imageBlob, `image.${extension}`);
-
-  // Upload to Anthropic Files API
-  const response = await fetch("https://api.anthropic.com/v1/files", {
-    method: "POST",
-    headers: {
-      "x-api-key": anthropicApiKey,
-      "anthropic-version": "2023-06-01",
-      "anthropic-beta": "files-api-2025-04-14",
-      // Don't set Content-Type header - let fetch set it with boundary for multipart
-    },
-    body: formData,
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Anthropic Files API error: ${response.status} ${response.statusText} - ${errorText}`);
-  }
-
-  const fileResult = await response.json() as { id: string };
-
-  return {
-    fileId: fileResult.id,
-    url: downloadResult.url,
-    contentType: downloadResult.contentType,
-    sizeBytes: downloadResult.sizeBytes,
-  };
 }

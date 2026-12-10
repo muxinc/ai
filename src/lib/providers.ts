@@ -7,7 +7,7 @@ import type { Env } from "../env.ts";
 import env from "../env.ts";
 import type { MuxAIOptions, WorkflowCredentialsInput } from "../types.ts";
 
-import { internalError } from "./mux-ai-error.ts";
+import { internalError, MUX_AI_ERROR_CODES } from "./mux-ai-error.ts";
 import {
   modelRetiredError,
   providerNotConfiguredError,
@@ -310,6 +310,7 @@ function parseEvalModelPair(value: string): EvalModelConfig | undefined {
   if (!provider || !modelId) {
     throw internalError(
       `Invalid eval model pair "${value}". Use "provider:model" (example: "openai:gpt-5.6-luna").`,
+      MUX_AI_ERROR_CODES.EVAL_CONFIG_INVALID,
       { setting: "MUX_AI_EVAL_MODELS", reason: "invalid_format" },
     );
   }
@@ -321,6 +322,7 @@ function parseEvalModelPair(value: string): EvalModelConfig | undefined {
   if (!isSupportedEvalProvider(provider)) {
     throw internalError(
       `Unsupported eval provider "${provider}" in "${value}". Supported providers: ${Object.keys(LANGUAGE_MODELS).join(", ")}.`,
+      MUX_AI_ERROR_CODES.EVAL_CONFIG_INVALID,
       { setting: "MUX_AI_EVAL_MODELS", reason: "provider_unsupported" },
     );
   }
@@ -329,6 +331,7 @@ function parseEvalModelPair(value: string): EvalModelConfig | undefined {
   if (!supportedModels.includes(modelId)) {
     throw internalError(
       `Unsupported eval model "${modelId}" for provider "${provider}". Supported models: ${supportedModels.join(", ")}.`,
+      MUX_AI_ERROR_CODES.EVAL_CONFIG_INVALID,
       { setting: "MUX_AI_EVAL_MODELS", reason: "model_unsupported", provider },
     );
   }
@@ -385,6 +388,7 @@ export function resolveEvalModelConfigsFromEnv(environment: Env = env): EvalMode
     // Eval tooling configuration, not reachable from a workflow's options.
     throw internalError(
       `Invalid MUX_AI_EVAL_MODEL_SET="${rawSelection}". Expected "default" or "all".`,
+      MUX_AI_ERROR_CODES.EVAL_CONFIG_INVALID,
       { setting: "MUX_AI_EVAL_MODEL_SET", reason: "invalid_format" },
     );
   }
@@ -563,7 +567,7 @@ export function calculateModelCost(
   const pricing = MODEL_PRICING[modelId];
   // Cost estimation is eval tooling only; no workflow calls it.
   if (!pricing) {
-    throw internalError(`No pricing data for model: ${modelId}. Add pricing to MODEL_PRICING in providers.ts.`, { model: modelId });
+    throw internalError(`No pricing data for model: ${modelId}. Add pricing to MODEL_PRICING in providers.ts.`, MUX_AI_ERROR_CODES.MODEL_PRICING_MISSING, { model: modelId });
   }
 
   const applicablePricing = pricing.longContext && inputTokens > pricing.longContext.inputTokenThreshold ?

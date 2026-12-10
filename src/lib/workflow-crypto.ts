@@ -8,6 +8,8 @@
 
 import { gcm } from "@noble/ciphers/aes.js";
 
+import { internalError, MUX_AI_ERROR_CODES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
+
 const BASE64_CHUNK_SIZE = 0x8000;
 const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const BASE64_LOOKUP = (() => {
@@ -52,7 +54,7 @@ export type Encrypted<T> = EncryptedPayload & { __type?: T };
 function getWebCrypto(): NonNullable<typeof globalThis.crypto> {
   const webCrypto = globalThis.crypto;
   if (!webCrypto || typeof webCrypto.getRandomValues !== "function") {
-    throw new Error("Web Crypto API is required in workflow functions.");
+    throw internalError("Web Crypto API is required in workflow functions.", MUX_AI_ERROR_CODES.RUNTIME_UNSUPPORTED, { missing: "web_crypto" });
   }
   return webCrypto;
 }
@@ -96,9 +98,13 @@ function normalizeBase64Input(value: string): string {
   return cleaned?.length % 4 === 0 ? cleaned : cleaned + "=".repeat(4 - (cleaned.length % 4));
 }
 
-function base64ToBytes(value: string, label: string): Uint8Array {
+/** Why a base64 value couldn't be decoded. */
+type Base64Problem = "missing" | "not_base64" | "empty";
+
+/** Decodes standard or URL-safe base64, or names why it can't. */
+function decodeBase64(value: string): Uint8Array | Base64Problem {
   if (!value) {
-    throw new Error(`${label} is missing`);
+    return "missing";
   }
   const normalized = normalizeBase64Input(value);
   const atobImpl = typeof globalThis.atob === "function" ? globalThis.atob.bind(globalThis) : undefined;
@@ -107,10 +113,10 @@ function base64ToBytes(value: string, label: string): Uint8Array {
     try {
       binary = atobImpl(normalized);
     } catch {
-      throw new Error(`${label} is not valid base64`);
+      return "not_base64";
     }
     if (!binary) {
-      throw new Error(`${label} decoded to empty value`);
+      return "empty";
     }
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) {
@@ -120,7 +126,7 @@ function base64ToBytes(value: string, label: string): Uint8Array {
   }
 
   if (normalized.length % 4 !== 0) {
-    throw new Error(`${label} is not valid base64`);
+    return "not_base64";
   }
 
   const padding = normalized.endsWith("==") ? 2 : normalized.endsWith("=") ? 1 : 0;
@@ -135,7 +141,7 @@ function base64ToBytes(value: string, label: string): Uint8Array {
     const c3 = normalized.charCodeAt(i + 3);
 
     if (c0 === 61 || c1 === 61) {
-      throw new Error(`${label} is not valid base64`);
+      return "not_base64";
     }
 
     const n0 = BASE64_LOOKUP[c0] ?? 255;
@@ -144,7 +150,7 @@ function base64ToBytes(value: string, label: string): Uint8Array {
     const n3 = c3 === 61 ? 0 : (BASE64_LOOKUP[c3] ?? 255);
 
     if (n0 === 255 || n1 === 255 || n2 === 255 || n3 === 255) {
-      throw new Error(`${label} is not valid base64`);
+      return "not_base64";
     }
 
     const triple = (n0 << 18) | (n1 << 12) | (n2 << 6) | n3;
@@ -158,38 +164,66 @@ function base64ToBytes(value: string, label: string): Uint8Array {
   }
 
   if (!bytes.length) {
-    throw new Error(`${label} decoded to empty value`);
+    return "empty";
   }
 
   return bytes;
 }
 
-/** Wraps base64ToBytes for encrypted payload fields, adding context to errors */
-function payloadBase64ToBytes(value: string, field: string): Uint8Array {
-  try {
-    return base64ToBytes(value, field);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : `${field} is invalid`;
-    throw new Error(`Invalid encrypted payload: ${detail}`);
+type PayloadUnreadableReason = "malformed" | "unsupported_version" | "unsupported_algorithm" | "decrypt_failed" | "not_json";
+
+/**
+ * An encrypted payload that can't be read: malformed, from an unsupported version or
+ * algorithm, encrypted with another key or tampered with, or not JSON once decrypted.
+ * The service running the SDK produced it, so it's `internal`. Never the payload's contents.
+ */
+function encryptedPayloadUnreadableError(message: string, reason: PayloadUnreadableReason, facts: Record<string, string> = {}, cause?: unknown): MuxAiError {
+  return new MuxAiError(message, {
+    code: MUX_AI_ERROR_CODES.ENCRYPTED_PAYLOAD_UNREADABLE,
+    type: MUX_AI_ERROR_TYPES.SERVER_ERROR,
+    source: MUX_AI_ERROR_SOURCES.INTERNAL,
+    facts: { reason, ...facts },
+    cause,
+  });
+}
+
+/**
+ * A workflow secret key the SDK can't use: missing, not base64, or not 32 bytes. The service
+ * running the SDK supplies it, so it's `internal`. Never the key itself.
+ */
+export function workflowSecretKeyInvalidError(message: string, facts: { reason: "missing" | "not_base64" | "empty" | "wrong_length"; length?: number; setting?: string }): MuxAiError {
+  return new MuxAiError(message, {
+    code: MUX_AI_ERROR_CODES.WORKFLOW_SECRET_KEY_INVALID,
+    type: MUX_AI_ERROR_TYPES.SERVER_ERROR,
+    source: MUX_AI_ERROR_SOURCES.INTERNAL,
+    facts,
+  });
+}
+
+/** Decodes one of an encrypted payload's base64 fields. */
+function payloadBase64ToBytes(value: string, field: "iv" | "tag" | "ciphertext"): Uint8Array {
+  const decoded = decodeBase64(value);
+  if (typeof decoded === "string") {
+    throw encryptedPayloadUnreadableError(`Invalid encrypted payload: ${field} is ${decoded.replace("_", " ")}.`, "malformed", { field, problem: decoded });
   }
+  return decoded;
 }
 
 /** Converts key to bytes and validates it's exactly 32 bytes (256 bits) */
 function normalizeKey(key: Uint8Array | string): Uint8Array {
   let keyBytes: Uint8Array;
   if (typeof key === "string") {
-    try {
-      keyBytes = base64ToBytes(key, "value");
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : "value is not valid base64";
-      throw new Error(`Invalid workflow secret key: ${detail}. Expected 32-byte base64 value.`);
+    const decoded = decodeBase64(key);
+    if (typeof decoded === "string") {
+      throw workflowSecretKeyInvalidError(`Invalid workflow secret key: ${decoded.replace("_", " ")}. Expected 32-byte base64 value.`, { reason: decoded });
     }
+    keyBytes = decoded;
   } else {
     keyBytes = new Uint8Array(key);
   }
 
   if (keyBytes.length !== 32) {
-    throw new Error(`Invalid workflow secret key: expected 32 bytes, got ${keyBytes.length}.`);
+    throw workflowSecretKeyInvalidError(`Invalid workflow secret key: expected 32 bytes, got ${keyBytes.length}.`, { reason: "wrong_length", length: keyBytes.length });
   }
 
   return keyBytes;
@@ -214,22 +248,22 @@ export function isEncryptedPayload(value: unknown): value is EncryptedPayload {
 /** Validates payload structure and cryptographic parameters before decryption */
 function assertEncryptedPayload(payload: EncryptedPayload): void {
   if (payload.v !== WORKFLOW_ENCRYPTION_VERSION) {
-    throw new Error("Invalid encrypted payload: unsupported version.");
+    throw encryptedPayloadUnreadableError("Invalid encrypted payload: unsupported version.", "unsupported_version");
   }
 
   if (payload.alg !== WORKFLOW_ENCRYPTION_ALGORITHM) {
-    throw new Error("Invalid encrypted payload: unsupported algorithm.");
+    throw encryptedPayloadUnreadableError("Invalid encrypted payload: unsupported algorithm.", "unsupported_algorithm");
   }
 
   const iv = payloadBase64ToBytes(payload.iv, "iv");
   const tag = payloadBase64ToBytes(payload.tag, "tag");
 
   if (iv.length !== IV_LENGTH_BYTES) {
-    throw new Error("Invalid encrypted payload: iv length mismatch.");
+    throw encryptedPayloadUnreadableError("Invalid encrypted payload: iv length mismatch.", "malformed", { field: "iv", problem: "wrong_length" });
   }
 
   if (tag.length !== AUTH_TAG_LENGTH_BYTES) {
-    throw new Error("Invalid encrypted payload: tag length mismatch.");
+    throw encryptedPayloadUnreadableError("Invalid encrypted payload: tag length mismatch.", "malformed", { field: "tag", problem: "wrong_length" });
   }
 
   payloadBase64ToBytes(payload.ciphertext, "ciphertext");
@@ -256,8 +290,14 @@ export async function encryptForWorkflow<T>(
   let serialized: string;
   try {
     serialized = JSON.stringify(value);
-  } catch {
-    throw new Error("Failed to serialize value for encryption.");
+  } catch (error) {
+    throw new MuxAiError("Failed to serialize value for encryption.", {
+      code: MUX_AI_ERROR_CODES.INVALID_PARAMETER,
+      type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
+      source: MUX_AI_ERROR_SOURCES.REQUEST,
+      facts: { parameter: "value", reason: "invalid_format", format: "a JSON-serializable value", inputs: ["value"] },
+      cause: error,
+    });
   }
 
   const encoder = new TextEncoder();
@@ -289,7 +329,11 @@ export async function decryptFromWorkflow<T>(
   key: Uint8Array | string,
 ): Promise<T> {
   if (!isEncryptedPayload(payload)) {
-    throw new Error("Invalid encrypted payload.");
+    const candidate = (typeof payload === "object" && payload !== null ? payload : {}) as Partial<Record<"v" | "alg", unknown>>;
+    const reason = candidate.v !== undefined && candidate.v !== WORKFLOW_ENCRYPTION_VERSION ?
+      "unsupported_version" :
+      candidate.alg !== undefined && candidate.alg !== WORKFLOW_ENCRYPTION_ALGORITHM ? "unsupported_algorithm" : "malformed";
+    throw encryptedPayloadUnreadableError("Invalid encrypted payload.", reason);
   }
 
   assertEncryptedPayload(payload);
@@ -307,14 +351,15 @@ export async function decryptFromWorkflow<T>(
   try {
     plaintext = gcm(keyBytes, iv).decrypt(combined);
   } catch (error) {
-    const message = (error as { message?: string } | undefined)?.message;
-    throw new Error(`Failed to decrypt workflow payload. ${message ?? String(error)}`);
+    // AES-GCM can't tell a different key from a tampered payload.
+    throw encryptedPayloadUnreadableError("Failed to decrypt workflow payload: wrong key or tampered payload.", "decrypt_failed", {}, error);
   }
 
   try {
     const decoder = new TextDecoder();
     return JSON.parse(decoder.decode(plaintext)) as T;
   } catch {
-    throw new Error("Failed to parse decrypted payload.");
+    // No cause: the parse error quotes the decrypted text, which may be credentials.
+    throw encryptedPayloadUnreadableError("Failed to parse decrypted payload.", "not_json");
   }
 }

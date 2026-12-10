@@ -1,3 +1,5 @@
+import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
@@ -73,7 +75,13 @@ export function renderSection(section: PromptSection): string {
 
   const assertValidXmlName = (name: string, context: "tag" | "attribute"): void => {
     if (!XML_NAME_PATTERN.test(name)) {
-      throw new Error(`Invalid XML ${context} name: "${name}"`);
+      // Section tags and attributes come from the SDK's templates or a caller's prompt override.
+      throw new MuxAiError(`Invalid XML ${context} name`, {
+        code: MUX_AI_ERROR_CODES.INVALID_PARAMETER,
+        type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
+        source: MUX_AI_ERROR_SOURCES.REQUEST,
+        facts: { parameter: "promptOverrides", reason: "invalid_format", format: `an XML ${context} name`, inputs: ["promptOverrides"] },
+      });
     }
   };
 

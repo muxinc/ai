@@ -101,6 +101,7 @@ describe("sDK errors across Workflow step boundaries", () => {
   it("keeps a classified error returned inside a step result, e.g. a failed track write", async () => {
     const [step, workflow] = await Promise.all([loadErrors("step"), loadErrors("workflow")]);
     const error = new step.MuxAiError("Mux create_track failed while writing the text track", {
+      code: "dependency_server_error",
       type: "processing_error",
       source: "upstream",
       dependency: "mux_video",
@@ -122,6 +123,7 @@ describe("sDK errors across Workflow step boundaries", () => {
     const [step, workflow] = await Promise.all([loadErrors("step"), loadErrors("workflow")]);
     const upstream = Object.assign(new Error("Service Unavailable"), { status: 503 });
     const error = new step.MuxAiError("Failed to fetch VTT", {
+      code: "dependency_server_error",
       type: "processing_error",
       source: "upstream",
       dependency: "mux_video",
@@ -182,6 +184,7 @@ describe("sDK errors across Workflow step boundaries", () => {
   it("keeps a transient error retryable by the step runner", async () => {
     const [step, workflow] = await Promise.all([loadErrors("step"), loadErrors("workflow")]);
     const error = new step.MuxAiError("Failed to fetch transcript", {
+      code: "dependency_server_error",
       type: "processing_error",
       source: "upstream",
       dependency: "mux_video",

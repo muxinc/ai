@@ -156,3 +156,32 @@ describe("bounded text repair", () => {
     expect(generate).not.toHaveBeenCalled();
   });
 });
+
+describe("runTextRepairLoop options", () => {
+  const generate = vi.fn();
+
+  it.each([0, 3, 1.5])("rejects maxAttempts of %s as the caller's out-of-range option", async (maxAttempts) => {
+    await expect(runTextRepairLoop({ content: "Too long.", limits: [{ unit: "characters", value: 5 }], maxAttempts, generate })).rejects.toMatchObject({
+      code: "parameter_out_of_range",
+      source: "request",
+      retryable: false,
+      facts: { parameter: "maxAttempts", value: maxAttempts, min: 1, max: 2, integer: true },
+    });
+  });
+
+  it("rejects an empty limits list as the caller's invalid option", async () => {
+    await expect(runTextRepairLoop({ content: "Too long.", limits: [], generate })).rejects.toMatchObject({
+      code: "invalid_parameter",
+      source: "request",
+      facts: { parameter: "limits", reason: "empty" },
+    });
+  });
+
+  it("names the limit that isn't a positive integer", async () => {
+    await expect(runTextRepairLoop({ content: "Too long.", limits: [{ unit: "characters", value: 5 }, { unit: "words", value: 0 }], generate })).rejects.toMatchObject({
+      code: "invalid_parameter",
+      facts: { parameter: "limits", reason: "not_positive", index: 1 },
+    });
+    expect(generate).not.toHaveBeenCalled();
+  });
+});

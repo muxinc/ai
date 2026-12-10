@@ -397,3 +397,16 @@ describe("createToneSection", () => {
     expect(section.attributes).toBeUndefined();
   });
 });
+
+describe("renderSection names", () => {
+  it.each([
+    ["tag", { tag: "1bad tag", content: "x" }],
+    ["attribute", { tag: "ok", content: "x", attributes: { "bad name": "v" } }],
+  ] as const)("rejects an invalid XML %s name from a prompt override as the caller's invalid option", (context, section) => {
+    expect(() => renderSection(section as PromptSection)).toThrow(expect.objectContaining({
+      code: "invalid_parameter",
+      source: "request",
+      facts: expect.objectContaining({ parameter: "promptOverrides", reason: "invalid_format", format: `an XML ${context} name` }),
+    }));
+  });
+});

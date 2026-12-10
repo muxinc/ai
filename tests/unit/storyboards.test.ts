@@ -116,7 +116,15 @@ describe("getStoryboardFrames", () => {
   it("throws a classified error when the response can't be read", async () => {
     stubStoryboardJson({ tiles: "nope" });
 
-    await expect(getStoryboardFrames(playbackId)).rejects.toMatchObject({ type: "processing_error", source: "upstream", dependency: "mux_video" });
+    await expect(getStoryboardFrames(playbackId)).rejects.toMatchObject({
+      code: "dependency_response_failed",
+      type: "processing_error",
+      source: "upstream",
+      dependency: "mux_video",
+      transient: false,
+      retryable: true,
+      facts: { call: "fetch_storyboard_frames" },
+    });
   });
 
   it("throws a classified error when Mux rejects the request", async () => {

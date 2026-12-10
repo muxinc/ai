@@ -13,6 +13,11 @@ function stubBaseEnv() {
   vi.stubEnv("MUX_STREAM_URL_OVERRIDE", "");
 }
 
+/** A configured domain the SDK can't use, named by its setting and never by its value. */
+function customDomainInvalid(setting: string) {
+  return { code: "custom_domain_invalid", type: "server_error", source: "internal", retryable: false, transient: false, facts: { setting } };
+}
+
 async function importMuxUrl() {
   return import("../../src/lib/mux-url");
 }
@@ -53,7 +58,7 @@ describe("getMuxPlaybackOrigin", () => {
     ["credentials", "user:pass@media.example.com"],
   ])("rejects a domain with %s", async (_label, domain) => {
     const { getMuxPlaybackOrigin } = await importMuxUrl();
-    expect(() => getMuxPlaybackOrigin("image", domain)).toThrow(/Provide a bare hostname/);
+    expect(() => getMuxPlaybackOrigin("image", domain)).toThrow(expect.objectContaining(customDomainInvalid("customDomain")));
   });
 });
 
@@ -74,7 +79,7 @@ describe("playback origin resolution", () => {
   it("rejects an invalid MUX_CUSTOM_DOMAIN", async () => {
     vi.stubEnv("MUX_CUSTOM_DOMAIN", "https://staging.mux.com");
     const { getMuxImageOrigin } = await importMuxUrl();
-    await expect(getMuxImageOrigin()).rejects.toThrow(/Invalid MUX_CUSTOM_DOMAIN/);
+    await expect(getMuxImageOrigin()).rejects.toMatchObject(customDomainInvalid("MUX_CUSTOM_DOMAIN"));
   });
 
   it("prefers a per-host legacy override over MUX_CUSTOM_DOMAIN, per host", async () => {
@@ -139,7 +144,7 @@ describe("playback origin resolution", () => {
     const { getMuxImageOrigin } = await importMuxUrl();
     await expect(getMuxImageOrigin({ muxCustomDomain: "media.example.com/v1" }))
       .rejects
-      .toThrow(/Invalid muxCustomDomain/);
+      .toMatchObject(customDomainInvalid("muxCustomDomain"));
   });
 });
 
@@ -167,13 +172,13 @@ describe("legacy MUX_STREAM_URL_OVERRIDE", () => {
   ])("rejects an override that includes %s", async (_label, value) => {
     vi.stubEnv("MUX_STREAM_URL_OVERRIDE", value);
     const { getMuxStreamOrigin } = await importMuxUrl();
-    await expect(getMuxStreamOrigin()).rejects.toThrow(/Only a hostname\/origin is allowed/);
+    await expect(getMuxStreamOrigin()).rejects.toMatchObject(customDomainInvalid("MUX_STREAM_URL_OVERRIDE"));
   });
 
   it("rejects an unparseable override", async () => {
     vi.stubEnv("MUX_STREAM_URL_OVERRIDE", "not a url :::");
     const { getMuxStreamOrigin } = await importMuxUrl();
-    await expect(getMuxStreamOrigin()).rejects.toThrow(/Provide a hostname/);
+    await expect(getMuxStreamOrigin()).rejects.toMatchObject(customDomainInvalid("MUX_STREAM_URL_OVERRIDE"));
   });
 });
 

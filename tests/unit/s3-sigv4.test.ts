@@ -112,18 +112,15 @@ describe("s3 sigv4 helpers", () => {
     expect((error as { causes: Array<{ message: string }> }).causes[0]?.message).toContain("AccessDenied");
   });
 
-  it("rejects invalid endpoints", async () => {
-    await expect(createPresignedGetUrl(buildPresignOptions({ endpoint: "not-a-url" }))).rejects.toThrow(
-      "Invalid S3 endpoint: not-a-url",
-    );
-    await expect(createPresignedGetUrl(buildPresignOptions({ endpoint: "http://storage.example.com" }))).rejects.toThrow(
-      "Insecure S3 endpoint protocol \"http:\" is not allowed. Use HTTPS.",
-    );
-    await expect(createPresignedGetUrl(buildPresignOptions({ endpoint: "https://storage.example.com?x=1" }))).rejects.toThrow(
-      "S3 endpoint must not include query params or hash fragments.",
-    );
-    await expect(createPresignedGetUrl(buildPresignOptions({ endpoint: "https://storage.example.com#frag" }))).rejects.toThrow(
-      "S3 endpoint must not include query params or hash fragments.",
-    );
+  it.each([
+    ["not a URL", "not-a-url", "endpoint_invalid", ["S3_ENDPOINT"]],
+    ["plain HTTP", "http://storage.example.com", "endpoint_insecure", ["S3_ENDPOINT"]],
+    ["query params", "https://storage.example.com?x=1", "endpoint_invalid", ["S3_ENDPOINT"]],
+    ["a hash fragment", "https://storage.example.com#frag", "endpoint_invalid", ["S3_ENDPOINT"]],
+  ])("rejects an endpoint with %s as storage configuration", async (_label, endpoint, reason, settings) => {
+    const error = await createPresignedGetUrl(buildPresignOptions({ endpoint })).catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({ code: "storage_not_configured", type: "server_error", source: "internal", retryable: false, transient: false, facts: { reason, settings } });
+    expect(JSON.stringify((error as { facts: unknown }).facts)).not.toContain("storage.example.com");
   });
 });

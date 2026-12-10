@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 
+import { gcm } from "@noble/ciphers/aes.js";
 import { describe, expect, it } from "vitest";
 
 import { decryptFromWorkflow, encryptForWorkflow } from "../../src/lib/workflow-crypto";
@@ -21,9 +22,32 @@ describe("workflow crypto helpers", () => {
 
     const encrypted = await encryptForWorkflow({ value: "secret" }, key);
 
-    await expect(decryptFromWorkflow(encrypted, wrongKey)).rejects.toThrow(
-      "Failed to decrypt workflow payload.",
-    );
+    await expect(decryptFromWorkflow(encrypted, wrongKey)).rejects.toMatchObject({
+      code: "encrypted_payload_unreadable",
+      type: "server_error",
+      source: "internal",
+      retryable: false,
+      transient: false,
+      facts: { reason: "decrypt_failed" },
+    });
+  });
+
+  it("keeps decrypted text that isn't JSON out of the error and its causes", async () => {
+    const key = Buffer.alloc(32, 4);
+    const iv = Buffer.alloc(12, 5);
+    const sealed = gcm(key, iv).encrypt(new TextEncoder().encode("token=plaintext-secret"));
+    const encrypted = {
+      ...await encryptForWorkflow({ value: 1 }, key),
+      iv: iv.toString("base64"),
+      ciphertext: Buffer.from(sealed.subarray(0, -16)).toString("base64"),
+      tag: Buffer.from(sealed.subarray(-16)).toString("base64"),
+    };
+
+    const error = await decryptFromWorkflow(encrypted, key).catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({ code: "encrypted_payload_unreadable", facts: { reason: "not_json" } });
+    expect(JSON.stringify(error)).not.toContain("plaintext-secret");
+    expect((error as { cause?: unknown }).cause).toBeUndefined();
   });
 
   it("rejects malformed payloads", async () => {
@@ -36,7 +60,29 @@ describe("workflow crypto helpers", () => {
       ciphertext: "bad",
     } as const;
 
-    await expect(decryptFromWorkflow(malformed, key)).rejects.toThrow();
+    await expect(decryptFromWorkflow(malformed, key)).rejects.toMatchObject({ code: "encrypted_payload_unreadable", facts: { reason: "malformed" } });
+  });
+
+  it("rejects a value it can't serialize as the caller's input", async () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+
+    await expect(encryptForWorkflow(circular, Buffer.alloc(32, 1))).rejects.toMatchObject({
+      code: "invalid_parameter",
+      type: "validation_error",
+      source: "request",
+      facts: { parameter: "value", reason: "invalid_format" },
+    });
+  });
+
+  it("keeps the key and payload out of facts", async () => {
+    const key = Buffer.alloc(32, 1);
+    const encrypted = await encryptForWorkflow({ value: "secret" }, key);
+
+    const error = await decryptFromWorkflow(encrypted, Buffer.alloc(32, 2)).catch((caught: unknown) => caught);
+
+    expect(JSON.stringify((error as { facts?: unknown }).facts)).not.toContain(encrypted.ciphertext);
+    expect(JSON.stringify((error as { facts?: unknown }).facts)).not.toContain(key.toString("base64"));
   });
 
   describe("secret key validation errors", () => {
@@ -47,183 +93,59 @@ describe("workflow crypto helpers", () => {
       tag: "AAAAAAAAAAAAAAAAAAAAAA==", // 16 bytes
       ciphertext: "AAAA",
     };
-
-    it("rejects empty string key with clear error", async () => {
-      await expect(encryptForWorkflow({ test: true }, "")).rejects.toThrow(
-        "Invalid workflow secret key: value is missing. Expected 32-byte base64 value.",
-      );
+    const keyError = (facts: Record<string, unknown>) => ({
+      code: "workflow_secret_key_invalid",
+      type: "server_error",
+      source: "internal",
+      retryable: false,
+      transient: false,
+      facts,
     });
 
-    it("rejects invalid base64 key with clear error", async () => {
-      await expect(encryptForWorkflow({ test: true }, "not-valid-base64!!!")).rejects.toThrow(
-        "Invalid workflow secret key: value is not valid base64. Expected 32-byte base64 value.",
-      );
+    it.each([
+      ["an empty key", "", { reason: "missing" }],
+      ["a key that isn't base64", "not-valid-base64!!!", { reason: "not_base64" }],
+      ["a key that is too short", Buffer.alloc(16, 1).toString("base64"), { reason: "wrong_length", length: 16 }],
+      ["a key that is too long", Buffer.alloc(64, 1).toString("base64"), { reason: "wrong_length", length: 64 }],
+    ])("rejects %s on encrypt", async (_label, key, facts) => {
+      await expect(encryptForWorkflow({ test: true }, key)).rejects.toMatchObject(keyError(facts));
     });
 
-    it("rejects key that is too short with clear error", async () => {
-      const shortKey = Buffer.alloc(16, 1).toString("base64"); // 16 bytes instead of 32
-
-      await expect(encryptForWorkflow({ test: true }, shortKey)).rejects.toThrow(
-        "Invalid workflow secret key: expected 32 bytes, got 16.",
-      );
-    });
-
-    it("rejects key that is too long with clear error", async () => {
-      const longKey = Buffer.alloc(64, 1).toString("base64"); // 64 bytes instead of 32
-
-      await expect(encryptForWorkflow({ test: true }, longKey)).rejects.toThrow(
-        "Invalid workflow secret key: expected 32 bytes, got 64.",
-      );
-    });
-
-    it("rejects empty key on decrypt with clear error", async () => {
-      await expect(decryptFromWorkflow(validPayload, "")).rejects.toThrow(
-        "Invalid workflow secret key: value is missing. Expected 32-byte base64 value.",
-      );
+    it("rejects an empty key on decrypt", async () => {
+      await expect(decryptFromWorkflow(validPayload, "")).rejects.toMatchObject(keyError({ reason: "missing" }));
     });
   });
 
   describe("encrypted payload validation errors", () => {
     const validKey = Buffer.alloc(32, 1);
-
-    it("rejects payload with missing iv", async () => {
-      const payload = {
-        v: 1 as const,
-        alg: "aes-256-gcm" as const,
-        iv: "",
-        tag: "AAAAAAAAAAAAAAAAAAAAAA==",
-        ciphertext: "AAAA",
-      };
-
-      await expect(decryptFromWorkflow(payload, validKey)).rejects.toThrow(
-        "Invalid encrypted payload: iv is missing",
-      );
+    const payloadWith = (fields: Record<string, unknown>) => ({
+      v: 1 as const,
+      alg: "aes-256-gcm" as const,
+      iv: "AAAAAAAAAAAAAAAA",
+      tag: "AAAAAAAAAAAAAAAAAAAAAA==",
+      ciphertext: "AAAA",
+      ...fields,
     });
 
-    it("rejects payload with invalid base64 iv", async () => {
-      const payload = {
-        v: 1 as const,
-        alg: "aes-256-gcm" as const,
-        iv: "not-valid!!!",
-        tag: "AAAAAAAAAAAAAAAAAAAAAA==",
-        ciphertext: "AAAA",
-      };
-
-      await expect(decryptFromWorkflow(payload, validKey)).rejects.toThrow(
-        "Invalid encrypted payload: iv is not valid base64",
-      );
-    });
-
-    it("rejects payload with wrong iv length", async () => {
-      const payload = {
-        v: 1 as const,
-        alg: "aes-256-gcm" as const,
-        iv: "AAAA", // 3 bytes instead of 12
-        tag: "AAAAAAAAAAAAAAAAAAAAAA==",
-        ciphertext: "AAAA",
-      };
-
-      await expect(decryptFromWorkflow(payload, validKey)).rejects.toThrow(
-        "Invalid encrypted payload: iv length mismatch.",
-      );
-    });
-
-    it("rejects payload with missing tag", async () => {
-      const payload = {
-        v: 1 as const,
-        alg: "aes-256-gcm" as const,
-        iv: "AAAAAAAAAAAAAAAA",
-        tag: "",
-        ciphertext: "AAAA",
-      };
-
-      await expect(decryptFromWorkflow(payload, validKey)).rejects.toThrow(
-        "Invalid encrypted payload: tag is missing",
-      );
-    });
-
-    it("rejects payload with invalid base64 tag", async () => {
-      const payload = {
-        v: 1 as const,
-        alg: "aes-256-gcm" as const,
-        iv: "AAAAAAAAAAAAAAAA",
-        tag: "!!!invalid!!!",
-        ciphertext: "AAAA",
-      };
-
-      await expect(decryptFromWorkflow(payload, validKey)).rejects.toThrow(
-        "Invalid encrypted payload: tag is not valid base64",
-      );
-    });
-
-    it("rejects payload with wrong tag length", async () => {
-      const payload = {
-        v: 1 as const,
-        alg: "aes-256-gcm" as const,
-        iv: "AAAAAAAAAAAAAAAA",
-        tag: "AAAA", // 3 bytes instead of 16
-        ciphertext: "AAAA",
-      };
-
-      await expect(decryptFromWorkflow(payload, validKey)).rejects.toThrow(
-        "Invalid encrypted payload: tag length mismatch.",
-      );
-    });
-
-    it("rejects payload with missing ciphertext", async () => {
-      const payload = {
-        v: 1 as const,
-        alg: "aes-256-gcm" as const,
-        iv: "AAAAAAAAAAAAAAAA",
-        tag: "AAAAAAAAAAAAAAAAAAAAAA==",
-        ciphertext: "",
-      };
-
-      await expect(decryptFromWorkflow(payload, validKey)).rejects.toThrow(
-        "Invalid encrypted payload: ciphertext is missing",
-      );
-    });
-
-    it("rejects payload with invalid base64 ciphertext", async () => {
-      const payload = {
-        v: 1 as const,
-        alg: "aes-256-gcm" as const,
-        iv: "AAAAAAAAAAAAAAAA",
-        tag: "AAAAAAAAAAAAAAAAAAAAAA==",
-        ciphertext: "!!!bad!!!",
-      };
-
-      await expect(decryptFromWorkflow(payload, validKey)).rejects.toThrow(
-        "Invalid encrypted payload: ciphertext is not valid base64",
-      );
-    });
-
-    it("rejects payload with unsupported version", async () => {
-      const payload = {
-        v: 2 as unknown as 1,
-        alg: "aes-256-gcm" as const,
-        iv: "AAAAAAAAAAAAAAAA",
-        tag: "AAAAAAAAAAAAAAAAAAAAAA==",
-        ciphertext: "AAAA",
-      };
-
-      await expect(decryptFromWorkflow(payload, validKey)).rejects.toThrow(
-        "Invalid encrypted payload.",
-      );
-    });
-
-    it("rejects payload with unsupported algorithm", async () => {
-      const payload = {
-        v: 1 as const,
-        alg: "aes-128-gcm" as unknown as "aes-256-gcm",
-        iv: "AAAAAAAAAAAAAAAA",
-        tag: "AAAAAAAAAAAAAAAAAAAAAA==",
-        ciphertext: "AAAA",
-      };
-
-      await expect(decryptFromWorkflow(payload, validKey)).rejects.toThrow(
-        "Invalid encrypted payload.",
-      );
+    it.each([
+      ["a missing iv", { iv: "" }, { reason: "malformed", field: "iv", problem: "missing" }],
+      ["an iv that isn't base64", { iv: "not-valid!!!" }, { reason: "malformed", field: "iv", problem: "not_base64" }],
+      ["an iv of the wrong length", { iv: "AAAA" }, { reason: "malformed", field: "iv", problem: "wrong_length" }],
+      ["a missing tag", { tag: "" }, { reason: "malformed", field: "tag", problem: "missing" }],
+      ["a tag that isn't base64", { tag: "!!!invalid!!!" }, { reason: "malformed", field: "tag", problem: "not_base64" }],
+      ["a tag of the wrong length", { tag: "AAAA" }, { reason: "malformed", field: "tag", problem: "wrong_length" }],
+      ["a missing ciphertext", { ciphertext: "" }, { reason: "malformed", field: "ciphertext", problem: "missing" }],
+      ["a ciphertext that isn't base64", { ciphertext: "!!!bad!!!" }, { reason: "malformed", field: "ciphertext", problem: "not_base64" }],
+      ["an unsupported version", { v: 2 }, { reason: "unsupported_version" }],
+      ["an unsupported algorithm", { alg: "aes-128-gcm" }, { reason: "unsupported_algorithm" }],
+    ])("rejects a payload with %s", async (_label, fields, facts) => {
+      await expect(decryptFromWorkflow(payloadWith(fields) as never, validKey)).rejects.toMatchObject({
+        code: "encrypted_payload_unreadable",
+        type: "server_error",
+        source: "internal",
+        retryable: false,
+        facts,
+      });
     });
   });
 

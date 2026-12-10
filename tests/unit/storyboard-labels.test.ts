@@ -76,3 +76,17 @@ describe("labelStoryboardFrames", () => {
     expect(darkestInStrip(labeled, 2, 2)).toBeGreaterThan(220);
   });
 });
+
+describe("labelStoryboardFrames failures", () => {
+  it("codes a storyboard that doesn't fit its frame grid as an unusable Mux response", async () => {
+    // Two rows of tiles described, one row in the image.
+    const frames = [0, 1].map(row => ({ startTime: row, row, column: 0, width: TILE_WIDTH, height: TILE_HEIGHT }));
+
+    await expect(labelStoryboardFrames(await storyboard(1), frames)).rejects.toMatchObject({
+      code: "dependency_response_failed",
+      dependency: "mux_video",
+      transient: false,
+      facts: { call: "fetch_storyboard", reason: "frame_grid_mismatch", height: TILE_HEIGHT, tileHeight: TILE_HEIGHT },
+    });
+  });
+});

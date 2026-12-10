@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 
 import type { StoryboardFrame } from "../primitives/storyboards.ts";
 
+import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
 import { LABEL_GLYPH_ADVANCE, LABEL_GLYPHS_BASE64 } from "./storyboard-label-glyphs.ts";
 
 const STRIP_HEIGHT = 22;
@@ -31,7 +32,14 @@ export async function labelStoryboardFrames(storyboard: Uint8Array, frames: Stor
   const rows = frames[frames.length - 1].row + 1;
   const columns = Math.max(...frames.map(frame => frame.column)) + 1;
   if (info.height !== rows * tileHeight || info.width < columns * tileWidth) {
-    throw new Error(`Storyboard is ${info.width}x${info.height}, which doesn't fit its ${tileWidth}x${tileHeight} frame grid`);
+    // Mux's storyboard image doesn't match the frame grid Mux described for it.
+    throw new MuxAiError(`Storyboard is ${info.width}x${info.height}, which doesn't fit its ${tileWidth}x${tileHeight} frame grid`, {
+      code: MUX_AI_ERROR_CODES.DEPENDENCY_RESPONSE_FAILED,
+      type: MUX_AI_ERROR_TYPES.PROCESSING_ERROR,
+      source: MUX_AI_ERROR_SOURCES.UPSTREAM,
+      dependency: MUX_AI_ERROR_DEPENDENCIES.MUX_VIDEO,
+      facts: { call: "fetch_storyboard", reason: "frame_grid_mismatch", width: info.width, height: info.height, tileWidth, tileHeight },
+    });
   }
 
   // Raw pixels are stored row by row, so each row of tiles is a contiguous slice.

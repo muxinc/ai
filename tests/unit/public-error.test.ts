@@ -28,7 +28,8 @@ describe("toPublicError", () => {
   });
 
   it("falls back to generic wording by source, then by type", () => {
-    const view = (init: ConstructorParameters<typeof MuxAiError>[1]) => toPublicError(new MuxAiError("internal detail", init)).message;
+    // No code, as an error revived from an older SDK's record can have: the ladder's last rungs.
+    const view = (init: object) => toPublicError(new MuxAiError("internal detail", init as MuxAiErrorInit)).message;
 
     expect(view({ type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR, source: MUX_AI_ERROR_SOURCES.REQUEST })).toBe(MUX_AI_ERROR_GENERIC_MESSAGES.request);
     expect(view({ type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR, source: MUX_AI_ERROR_SOURCES.ASSET })).toBe(MUX_AI_ERROR_GENERIC_MESSAGES.asset);

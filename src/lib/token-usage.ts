@@ -1,6 +1,7 @@
 import type { TokenUsage } from "../types.ts";
 
 import { classifiedErrorOf, throwIfWorkflowControlFlow } from "./error-guards.ts";
+import { stepAttemptsExhaustedError } from "./mux-ai-error.ts";
 
 const TOKEN_USAGE_FIELDS = [
   "inputTokens",
@@ -100,7 +101,9 @@ export function rethrowWithTokenUsage(error: unknown, collectedUsage: TokenUsage
   // Read before unwrapping: an error's own usage wins over the classified error's inside it.
   const errorUsage = getErrorTokenUsage(error);
   // Rethrow a step's classified error itself, not Workflow DevKit's retries-exhausted wrapper.
-  error = classifiedErrorOf(error) ?? error;
+  // A wrapper with no cause (attempts stopped from outside) is classified as such: steps
+  // called outside `wrapError()` reach the workflow's top-level catch here.
+  error = classifiedErrorOf(error) ?? stepAttemptsExhaustedError(error) ?? error;
   const usages = [...collectedUsage];
   if (errorUsage) {
     usages.push(errorUsage);

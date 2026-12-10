@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { dependencyError } from "../../src/lib/dependency-error.ts";
-import { assertNever, internalError, MUX_AI_ERROR_CATALOG, MUX_AI_ERROR_TYPE_VALUES, MuxAiError, stripUrlQueries, wrapError } from "../../src/lib/mux-ai-error.ts";
+import type { MuxAiErrorInit } from "../../src/lib/mux-ai-error.ts";
+import { assertNever, internalError, MUX_AI_ERROR_CATALOG, MUX_AI_ERROR_TYPE_VALUES, MuxAiError, stepAttemptsExhaustedError, stripUrlQueries, wrapError } from "../../src/lib/mux-ai-error.ts";
 
 function thrown(fn: () => unknown): unknown {
   try {
@@ -10,6 +11,14 @@ function thrown(fn: () => unknown): unknown {
     return error;
   }
   throw new Error("expected a throw");
+}
+
+/**
+ * A classification with no code. Sites can't raise one, but an error revived from an older
+ * SDK's record can have none, so the defaults that apply without a catalog entry still matter.
+ */
+function uncoded(init: object): MuxAiErrorInit {
+  return init as MuxAiErrorInit;
 }
 
 describe("muxAiError", () => {
@@ -30,19 +39,19 @@ describe("muxAiError", () => {
   });
 
   it("derives transient and retryable from the classification unless the site overrides them", () => {
-    expect(new MuxAiError("x", { type: "processing_error", source: "upstream", dependency: "mux_video", facts: { status: 503 } })).toMatchObject({ transient: true, retryable: true });
-    expect(new MuxAiError("x", { type: "processing_error", source: "upstream", dependency: "mux_video", facts: { status: 400 } })).toMatchObject({ transient: false, retryable: true });
+    expect(new MuxAiError("x", uncoded({ type: "processing_error", source: "upstream", dependency: "mux_video", facts: { status: 503 } }))).toMatchObject({ transient: true, retryable: true });
+    expect(new MuxAiError("x", uncoded({ type: "processing_error", source: "upstream", dependency: "mux_video", facts: { status: 400 } }))).toMatchObject({ transient: false, retryable: true });
     // No status: the dependency reported the failure, so a step retry would find it again.
-    expect(new MuxAiError("x", { type: "processing_error", source: "upstream", dependency: "mux_video" })).toMatchObject({ transient: false, retryable: true });
-    expect(new MuxAiError("x", { type: "timeout_error", source: "upstream", dependency: "mux_video", facts: { status: 400 } })).toMatchObject({ transient: false, retryable: true });
-    expect(new MuxAiError("x", { type: "validation_error", source: "request" })).toMatchObject({ transient: false, retryable: false });
-    expect(new MuxAiError("x", { type: "server_error", source: "internal" })).toMatchObject({ transient: false, retryable: false });
+    expect(new MuxAiError("x", uncoded({ type: "processing_error", source: "upstream", dependency: "mux_video" }))).toMatchObject({ transient: false, retryable: true });
+    expect(new MuxAiError("x", uncoded({ type: "timeout_error", source: "upstream", dependency: "mux_video", facts: { status: 400 } }))).toMatchObject({ transient: false, retryable: true });
+    expect(new MuxAiError("x", uncoded({ type: "validation_error", source: "request" }))).toMatchObject({ transient: false, retryable: false });
+    expect(new MuxAiError("x", uncoded({ type: "server_error", source: "internal" }))).toMatchObject({ transient: false, retryable: false });
     // A site override wins, e.g. a create call that isn't idempotent.
-    expect(new MuxAiError("x", { type: "processing_error", source: "upstream", dependency: "mux_video", facts: { status: 503 }, transient: false })).toMatchObject({ transient: false, retryable: true, name: "FatalError" });
+    expect(new MuxAiError("x", uncoded({ type: "processing_error", source: "upstream", dependency: "mux_video", facts: { status: 503 }, transient: false }))).toMatchObject({ transient: false, retryable: true, name: "FatalError" });
   });
 
   it("keeps a transient error retryable even if a site says otherwise", () => {
-    const error = new MuxAiError("x", { type: "processing_error", source: "upstream", dependency: "mux_video", facts: { status: 503 }, retryable: false });
+    const error = new MuxAiError("x", uncoded({ type: "processing_error", source: "upstream", dependency: "mux_video", facts: { status: 503 }, retryable: false }));
     expect(error).toMatchObject({ transient: true, retryable: true });
   });
 
@@ -57,14 +66,14 @@ describe("muxAiError", () => {
   });
 
   it("is named FatalError only when it is not transient", () => {
-    expect(new MuxAiError("x", { type: "processing_error", source: "upstream", dependency: "mux_video", facts: { status: 503 } }).name).toBe("Error");
-    expect(new MuxAiError("x", { type: "server_error", source: "internal" }).name).toBe("FatalError");
+    expect(new MuxAiError("x", uncoded({ type: "processing_error", source: "upstream", dependency: "mux_video", facts: { status: 503 } })).name).toBe("Error");
+    expect(new MuxAiError("x", uncoded({ type: "server_error", source: "internal" })).name).toBe("FatalError");
   });
 
   it("keeps the raw cause local and a bounded, scrubbed summary for transport", () => {
     const inner = Object.assign(new Error("connect ECONNREFUSED"), { status: 503 });
     const outer = new Error("fetch failed", { cause: inner });
-    const error = new MuxAiError("Failed to fetch VTT", { type: "processing_error", source: "upstream", dependency: "mux_video", cause: outer });
+    const error = new MuxAiError("Failed to fetch VTT", { code: "dependency_response_failed", type: "processing_error", source: "upstream", dependency: "mux_video", cause: outer });
 
     expect(error.cause).toBe(outer);
     expect(error.causes).toEqual([
@@ -104,7 +113,7 @@ describe("dependencyError", () => {
 
 describe("wrapError", () => {
   it("passes a classified error through, merging facts with its own winning", () => {
-    const original = new MuxAiError("Mux returned 404", { type: "validation_error", source: "asset", facts: { call: "fetch_vtt", status: 404 } });
+    const original = new MuxAiError("Mux returned 404", { code: "asset_resource_not_found", type: "validation_error", source: "asset", dependency: "mux_video", facts: { call: "fetch_vtt", status: 404 } });
 
     const error = thrown(() => wrapError(original, "Failed to fetch VTT content", { call: "outer", trackId: "trk_1" }));
 
@@ -112,13 +121,21 @@ describe("wrapError", () => {
     expect(original.facts).toEqual({ call: "fetch_vtt", status: 404, trackId: "trk_1" });
   });
 
-  it("classifies anything else as internal, keeping usage and the cause", () => {
+  it("codes anything else workflow_failure_unclassified, keeping usage and the cause", () => {
     const raw = Object.assign(new Error("Unexpected token"), { usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 } });
 
-    const error = thrown(() => wrapError(raw, "Failed to parse output")) as MuxAiError;
+    const error = thrown(() => wrapError(raw, "Failed to parse output", { call: "parse" })) as MuxAiError;
 
     expect(MuxAiError.is(error)).toBe(true);
-    expect(error).toMatchObject({ type: "server_error", source: "internal", causes: [{ name: "Error", message: "Unexpected token" }] });
+    expect(error).toMatchObject({
+      code: "workflow_failure_unclassified",
+      type: "server_error",
+      source: "internal",
+      transient: false,
+      retryable: false,
+      facts: { call: "parse" },
+      causes: [{ name: "Error", message: "Unexpected token" }],
+    });
     expect(error.usage).toMatchObject({ totalTokens: 12 });
     expect(error.cause).toBe(raw);
   });
@@ -143,16 +160,53 @@ describe("wrapError", () => {
   });
 });
 
+describe("a step that used up its attempts with no cause", () => {
+  // Built as Workflow DevKit 5.2 builds it: `Step "<name>" exceeded max retries (<n> <retry|retries>)`.
+  function exhausted(retries: number, cause?: unknown) {
+    const error = Object.assign(new Error(`Step "step//./src/workflows/translate-captions//translateCaptionTrack" exceeded max retries (${retries} ${retries === 1 ? "retry" : "retries"})`), { name: "FatalError", fatal: true });
+    return cause === undefined ? error : Object.assign(error, { cause });
+  }
+
+  it("is step_attempts_exhausted, naming the step and the retries made, from wrapError", () => {
+    const error = thrown(() => wrapError(exhausted(3), "Failed to translate VTT", { provider: "openai" }));
+
+    expect(error).toMatchObject({
+      code: "step_attempts_exhausted",
+      type: "server_error",
+      source: "internal",
+      transient: false,
+      retryable: false,
+      facts: { provider: "openai", step: "step//./src/workflows/translate-captions//translateCaptionTrack", retries: 3 },
+    });
+  });
+
+  it("reads the singular form, and a plain object revived from another realm", () => {
+    expect(stepAttemptsExhaustedError(exhausted(1))?.facts).toMatchObject({ retries: 1 });
+    const revived = { name: "FatalError", message: exhausted(2).message };
+    expect(stepAttemptsExhaustedError(revived)).toMatchObject({ code: "step_attempts_exhausted", facts: { retries: 2 } });
+  });
+
+  it("isn't matched when the error carries a cause, which is classified instead", () => {
+    expect(stepAttemptsExhaustedError(exhausted(3, new Error("socket hang up")))).toBeUndefined();
+    expect(thrown(() => wrapError(exhausted(3, new Error("socket hang up")), "Failed"))).toMatchObject({ code: "workflow_failure_unclassified" });
+  });
+
+  it("isn't matched for other messages", () => {
+    expect(stepAttemptsExhaustedError(new Error("Step \"x\" failed after 3 retries: boom"))).toBeUndefined();
+    expect(stepAttemptsExhaustedError("Step \"x\" exceeded max retries (3 retries)")).toBeUndefined();
+  });
+});
+
 describe("internalError and assertNever", () => {
   it("builds an internal server error", () => {
-    expect(internalError("bad state", { step: "plan" })).toMatchObject({ type: "server_error", source: "internal", facts: { step: "plan" } });
+    expect(internalError("bad state", "unreachable_state", { step: "plan" })).toMatchObject({ code: "unreachable_state", type: "server_error", source: "internal", facts: { step: "plan" } });
   });
 
   it("throws an internal error for an unexpected value", () => {
     const error = thrown(() => assertNever("x" as never, "phase"));
 
     expect(MuxAiError.is(error)).toBe(true);
-    expect(error).toMatchObject({ type: "server_error", source: "internal" });
+    expect(error).toMatchObject({ code: "unreachable_state", type: "server_error", source: "internal", facts: { what: "phase", value: "x" } });
   });
 });
 

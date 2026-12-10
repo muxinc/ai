@@ -1351,7 +1351,7 @@ function nothingToModerateError(
       });
     case undefined:
       // Both surfaces are skipped whenever this is raised, so the transcript has a skip reason.
-      return internalError(message, skips);
+      return internalError(message, MUX_AI_ERROR_CODES.UNREACHABLE_STATE, { what: "transcript skip reason", ...skips });
     default:
       return assertNever(transcriptModeration.skipReason, "transcript skip reason");
   }
@@ -1400,7 +1400,7 @@ function allSamplesFailedError(
   facts: MuxAiErrorFacts,
 ): MuxAiError {
   // A sample without one failed outside the moderation call: the SDK's own failure.
-  const entries = failures.map(({ call, failure }) => ({ call, error: failure ?? internalError(message, { ...facts, call }) }));
+  const entries = failures.map(({ call, failure }) => ({ call, error: failure ?? internalError(message, MUX_AI_ERROR_CODES.WORKFLOW_FAILURE_UNCLASSIFIED, { ...facts, call }) }));
   // Unreachable without errors: the caller only gets here with at least one failed sample.
   const callWide = entries.filter(({ error }) => !isSampleSpecific(error));
   const chosen =
@@ -1409,7 +1409,7 @@ function allSamplesFailedError(
     entries.find(({ error }) => !error.transient) ??
     entries[0];
   if (!chosen) {
-    return internalError(message, facts);
+    return internalError(message, MUX_AI_ERROR_CODES.UNREACHABLE_STATE, { what: "failed samples", ...facts });
   }
   const representative = chosen.error;
   return new MuxAiError(message, {

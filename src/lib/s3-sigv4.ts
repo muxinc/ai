@@ -1,5 +1,6 @@
 import env from "../env.ts";
 
+import { internalError, MUX_AI_ERROR_CODES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
 import { s3NoResponseError, s3ResponseError } from "./storage-errors.ts";
 
 const AWS4_ALGORITHM = "AWS4-HMAC-SHA256";
@@ -37,7 +38,7 @@ export interface PresignGetObjectOptions extends S3Target, S3Credentials {
 function getCrypto() {
   const webCrypto = globalThis.crypto as any;
   if (!webCrypto?.subtle) {
-    throw new Error("Web Crypto API is required for S3 signing.");
+    throw internalError("Web Crypto API is required for S3 signing.", MUX_AI_ERROR_CODES.RUNTIME_UNSUPPORTED, { missing: "web_crypto" });
   }
 
   return webCrypto;
@@ -99,16 +100,31 @@ function encodePath(path: string): string {
   return path.split("/").map(segment => encodeRFC3986(segment)).join("/");
 }
 
+/**
+ * An S3 endpoint the SDK won't use: the service running the SDK configured it, so it's
+ * `internal`, like a missing one. The endpoint stays out of facts and the message, since a
+ * URL can carry credentials.
+ */
+function storageEndpointError(message: string, reason: "endpoint_invalid" | "endpoint_insecure" | "endpoint_not_allowed", cause?: unknown): MuxAiError {
+  return new MuxAiError(message, {
+    code: MUX_AI_ERROR_CODES.STORAGE_NOT_CONFIGURED,
+    type: MUX_AI_ERROR_TYPES.SERVER_ERROR,
+    source: MUX_AI_ERROR_SOURCES.INTERNAL,
+    facts: { reason, settings: reason === "endpoint_not_allowed" ? ["S3_ALLOWED_ENDPOINT_HOSTS", "S3_ENDPOINT"] : ["S3_ENDPOINT"] },
+    cause,
+  });
+}
+
 function normalizeEndpoint(endpoint: string): URL {
   let url: URL;
   try {
     url = new URL(endpoint);
-  } catch {
-    throw new Error(`Invalid S3 endpoint: ${endpoint}`);
+  } catch (error) {
+    throw storageEndpointError("Invalid S3 endpoint: not a URL.", "endpoint_invalid", error);
   }
 
   if (url.search || url.hash) {
-    throw new Error("S3 endpoint must not include query params or hash fragments.");
+    throw storageEndpointError("S3 endpoint must not include query params or hash fragments.", "endpoint_invalid");
   }
 
   enforceEndpointPolicy(url);
@@ -141,9 +157,7 @@ function enforceEndpointPolicy(url: URL): void {
 
   // Enforce secure transport for all S3 uploads/signing flows.
   if (url.protocol !== "https:") {
-    throw new Error(
-      `Insecure S3 endpoint protocol "${url.protocol}" is not allowed. Use HTTPS.`,
-    );
+    throw storageEndpointError(`Insecure S3 endpoint protocol "${url.protocol}" is not allowed. Use HTTPS.`, "endpoint_insecure");
   }
 
   // Optional allowlist enforcement to prevent exfiltration/SSRF-like endpoint misuse.
@@ -152,9 +166,7 @@ function enforceEndpointPolicy(url: URL): void {
     S3_ALLOWED_ENDPOINT_PATTERNS.length > 0 &&
     !S3_ALLOWED_ENDPOINT_PATTERNS.some(pattern => hostnameMatchesPattern(hostname, pattern))
   ) {
-    throw new Error(
-      `S3 endpoint host "${hostname}" is not in S3_ALLOWED_ENDPOINT_HOSTS.`,
-    );
+    throw storageEndpointError("S3 endpoint host is not in S3_ALLOWED_ENDPOINT_HOSTS.", "endpoint_not_allowed");
   }
 }
 

@@ -1,6 +1,7 @@
 import env from "../env.ts";
 import type { WorkflowCredentialsInput } from "../types.ts";
 
+import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
 import { resolveWorkflowCredentials } from "./workflow-credentials.ts";
 
 export type MuxPlaybackService = "image" | "stream";
@@ -8,6 +9,20 @@ export type MuxPlaybackService = "image" | "stream";
 const DEFAULT_MUX_DOMAIN = "mux.com";
 
 type LegacyOverrideEnvVarName = "MUX_IMAGE_URL_OVERRIDE" | "MUX_STREAM_URL_OVERRIDE";
+
+/** Where a playback domain came from: a workflow credential, an environment variable, or a direct argument. */
+type CustomDomainSetting = LegacyOverrideEnvVarName | "muxCustomDomain" | "MUX_CUSTOM_DOMAIN" | "customDomain";
+
+/** The service running the SDK configured the domain, so it's `internal`. Its value stays out of facts. */
+function customDomainInvalidError(message: string, setting: CustomDomainSetting, cause?: unknown): MuxAiError {
+  return new MuxAiError(message, {
+    code: MUX_AI_ERROR_CODES.CUSTOM_DOMAIN_INVALID,
+    type: MUX_AI_ERROR_TYPES.SERVER_ERROR,
+    source: MUX_AI_ERROR_SOURCES.INTERNAL,
+    facts: { setting },
+    cause,
+  });
+}
 
 function normalizeOrigin(value: string, envVarName: LegacyOverrideEnvVarName): string {
   const trimmed = value.trim();
@@ -20,10 +35,12 @@ function normalizeOrigin(value: string, envVarName: LegacyOverrideEnvVarName): s
   let parsed: URL;
   try {
     parsed = new URL(candidate);
-  } catch {
-    throw new Error(
+  } catch (error) {
+    throw customDomainInvalidError(
       `Invalid ${envVarName}. Provide a hostname (e.g. "${exampleHostname}") ` +
       `or a URL origin (e.g. "https://${exampleHostname}").`,
+      envVarName,
+      error,
     );
   }
 
@@ -34,19 +51,21 @@ function normalizeOrigin(value: string, envVarName: LegacyOverrideEnvVarName): s
     parsed.hash ||
     (parsed.pathname && parsed.pathname !== "/")
   ) {
-    throw new Error(
+    throw customDomainInvalidError(
       `Invalid ${envVarName}. Only a hostname/origin is allowed ` +
       `(no credentials, query params, hash fragments, or path).`,
+      envVarName,
     );
   }
 
   return parsed.origin;
 }
 
-function buildPlaybackOrigin(service: MuxPlaybackService, customDomain: string, source: string): string {
-  const invalidDomainError = new Error(
+function buildPlaybackOrigin(service: MuxPlaybackService, customDomain: string, source: CustomDomainSetting): string {
+  const invalidDomainError = customDomainInvalidError(
     `Invalid ${source}. Provide a bare hostname (e.g. "media.example.com") ` +
     `with no scheme, port, credentials, query params, hash fragments, or path.`,
+    source,
   );
 
   const trimmed = customDomain.trim();
@@ -83,7 +102,7 @@ export function getMuxPlaybackOrigin(
   service: MuxPlaybackService,
   customDomain: string = DEFAULT_MUX_DOMAIN,
 ): string {
-  return buildPlaybackOrigin(service, customDomain, "custom domain");
+  return buildPlaybackOrigin(service, customDomain, "customDomain");
 }
 
 async function resolveMuxPlaybackOrigin(
@@ -108,7 +127,7 @@ async function resolveMuxPlaybackOrigin(
     return buildPlaybackOrigin(service, env.MUX_CUSTOM_DOMAIN, "MUX_CUSTOM_DOMAIN");
   }
 
-  return buildPlaybackOrigin(service, DEFAULT_MUX_DOMAIN, "custom domain");
+  return buildPlaybackOrigin(service, DEFAULT_MUX_DOMAIN, "customDomain");
 }
 
 export async function getMuxImageOrigin(credentials?: WorkflowCredentialsInput): Promise<string> {
