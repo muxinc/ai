@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.75.0](https://github.com/muxinc/ai/compare/v0.74.0...v0.75.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **errors:** the `classifiedErrors` option is gone from `fetchTranscriptForAsset()`, `fetchTranscriptDataForUrl()`, `validateTrackPassthrough()`, `replaceAndCreateTrack()`, `replaceAndCreateTextTrack()`, `replaceSourceTrack()` and `WorkflowStorageClient`; drop it from your calls. These, and `waitForShotsForAsset()`, now always raise classified MuxAiErrors, whose `message` is internal: read `code`, `type`, `source` and `facts`, and use `toPublicError()` for end-user text instead of `publicMessage` / `publicType`. Errors no longer carry the `__robots_error` brand, `publicMessage` or `publicType`, and the public view no longer passes a legacy error's message through. A failed track write's `create_failed` result now always carries `error`, and a second duplicate-name rejection is reported as a `name_collision` block.
+
+### Features
+
+* **errors:** classify the remaining plain errors and lint all of src ([#371](https://github.com/muxinc/ai/issues/371)) ([1a8ef1b](https://github.com/muxinc/ai/commit/1a8ef1bae8268217b65ed1f118dbfb16dca34f91))
+* **errors:** make classified errors the only kind ([#370](https://github.com/muxinc/ai/issues/370)) ([a43044d](https://github.com/muxinc/ai/commit/a43044d52e0df2da983caa72731ea75ab1f7548c))
+* **errors:** move generateEmbeddings onto the classified error model ([#365](https://github.com/muxinc/ai/issues/365)) ([d22ab9b](https://github.com/muxinc/ai/commit/d22ab9b2bf9447798bee7a3179a7874997d329b1))
+* **workflows:** turn reasoning off for summarize, profanity detection and the contextual-text draft ([#363](https://github.com/muxinc/ai/issues/363)) ([198761d](https://github.com/muxinc/ai/commit/198761d47fc0b849bee316ba67c06b034403e3b9))
+
+
+### Bug Fixes
+
+* **generate-text:** tell length repair how much to cut, and cut more after a miss ([#372](https://github.com/muxinc/ai/issues/372)) ([3f7433e](https://github.com/muxinc/ai/commit/3f7433e60d76d4b9be94a07b551aadfa7b5f4b27))
+
 ## [0.74.0](https://github.com/muxinc/ai/compare/v0.73.0...v0.74.0) (2026-12-03)
 
 
