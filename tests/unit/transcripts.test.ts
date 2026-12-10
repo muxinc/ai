@@ -339,7 +339,6 @@ describe("fetchTranscriptForAsset with classified errors", () => {
     const fr = { ...track, id: "track-fr", language_code: "fr" };
     await expect(fetchTranscriptForAsset({ id: "asset-1", tracks: [fr] } as MuxAsset, "playback-1", {
       required: true,
-      classifiedErrors: true,
       languageCode: "de",
     })).rejects.toMatchObject({
       code: "caption_track_not_found",
@@ -352,7 +351,6 @@ describe("fetchTranscriptForAsset with classified errors", () => {
     const { id: _id, ...withoutId } = track;
     await expect(fetchTranscriptForAsset({ id: "asset-1", tracks: [withoutId] } as unknown as MuxAsset, "playback-1", {
       required: true,
-      classifiedErrors: true,
     })).rejects.toMatchObject({
       code: "caption_track_id_missing",
       type: "processing_error",
@@ -364,7 +362,7 @@ describe("fetchTranscriptForAsset with classified errors", () => {
   it("classifies a failed fetch as a Mux Video failure, keeping the signed URL out of the error", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503, headers: new Headers({ "x-request-id": "req-1" }) }));
 
-    const error = await fetchTranscriptForAsset(asset, "playback-1", { required: true, classifiedErrors: true }).catch(e => e);
+    const error = await fetchTranscriptForAsset(asset, "playback-1", { required: true }).catch(e => e);
 
     expect(error).toMatchObject({
       source: "upstream",
@@ -380,7 +378,6 @@ describe("fetchTranscriptForAsset with classified errors", () => {
 
     await expect(fetchTranscriptForAsset(asset, "playback-1", {
       required: true,
-      classifiedErrors: true,
       cleanTranscript: false,
       scope: { startTime: 100, endTime: 110 },
     })).rejects.toMatchObject({
@@ -394,7 +391,7 @@ describe("fetchTranscriptForAsset with classified errors", () => {
     // A body that isn't text breaks parsing: the SDK's own failure, not Mux's.
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, text: vi.fn().mockResolvedValue(undefined) }));
 
-    const error = await fetchTranscriptForAsset(asset, "playback-1", { required: true, classifiedErrors: true }).catch(e => e);
+    const error = await fetchTranscriptForAsset(asset, "playback-1", { required: true }).catch(e => e);
 
     expect(error).toMatchObject({ type: "server_error", source: "internal", facts: { call: "fetch_transcript" } });
   });
@@ -402,7 +399,7 @@ describe("fetchTranscriptForAsset with classified errors", () => {
   it("codes an empty transcript as transcript_empty", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, text: vi.fn().mockResolvedValue("WEBVTT\n\n") }));
 
-    await expect(fetchTranscriptForAsset(asset, "playback-1", { required: true, classifiedErrors: true })).rejects.toMatchObject({
+    await expect(fetchTranscriptForAsset(asset, "playback-1", { required: true })).rejects.toMatchObject({
       code: "transcript_empty",
       source: "asset",
       facts: { assetId: "asset-1", trackId: "track-1" },

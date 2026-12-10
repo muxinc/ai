@@ -100,15 +100,16 @@ describe("s3 sigv4 helpers", () => {
     expect(authHeader).toContain("SignedHeaders=host;x-amz-content-sha256;x-amz-date");
   });
 
-  it("throws a detailed error when S3 PUT fails", async () => {
+  it("throws a classified storage error when S3 PUT fails, keeping S3's body in the cause", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockResolvedValue(new Response("AccessDenied", { status: 403, statusText: "Forbidden" }));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(putObjectToS3(buildPutOptions())).rejects.toThrow(
-      "S3 PUT failed (403 Forbidden). AccessDenied",
-    );
+    const error = await putObjectToS3(buildPutOptions()).catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({ dependency: "storage", facts: { call: "put_object", status: 403 } });
+    expect((error as { causes: Array<{ message: string }> }).causes[0]?.message).toContain("AccessDenied");
   });
 
   it("rejects invalid endpoints", async () => {

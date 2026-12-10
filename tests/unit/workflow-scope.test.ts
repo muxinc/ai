@@ -38,11 +38,6 @@ describe("resolveWorkflowScope", () => {
     expect(() => resolveWorkflowScope(scope, duration)).toThrow(message);
   });
 
-  it("keeps legacy errors without the opt-in", () => {
-    expect(() => resolveWorkflowScope({ endTime: 121 }, 120)).toThrow(expect.objectContaining({ publicType: "validation_error" }));
-    expect(() => resolveWorkflowScope({ endTime: 121 }, 120)).toThrow(expect.not.objectContaining({ code: expect.anything() }));
-  });
-
   it.each([
     [{ startTime: -1 }, { reason: "invalid_start_time", received: -1, inputs: ["scope.startTime"] }],
     [{ startTime: Number.NaN }, { reason: "invalid_start_time", received: "NaN", inputs: ["scope.startTime"] }],
@@ -50,8 +45,8 @@ describe("resolveWorkflowScope", () => {
     [{ endTime: 121 }, { reason: "exceeds_duration", endTime: 121, assetDurationSeconds: 120, inputs: ["scope.endTime"] }],
     [{ startTime: 130 }, { reason: "empty_range", startTime: 130, endTime: 120, inputs: ["scope.startTime"] }],
     [{ startTime: 70, endTime: 60 }, { reason: "empty_range", startTime: 70, endTime: 60, inputs: ["scope.startTime", "scope.endTime"] }],
-  ])("with classified errors, codes an invalid scope as invalid_scope", (scope, facts) => {
-    expect(() => resolveWorkflowScope(scope, 120, { classifiedErrors: true })).toThrow(expect.objectContaining({
+  ])("codes an invalid scope as invalid_scope", (scope, facts) => {
+    expect(() => resolveWorkflowScope(scope, 120)).toThrow(expect.objectContaining({
       code: "invalid_scope",
       type: "validation_error",
       source: "request",
@@ -62,7 +57,7 @@ describe("resolveWorkflowScope", () => {
   it("with classified errors, shows end users the scope's reason and times", () => {
     let error: unknown;
     try {
-      resolveWorkflowScope({ endTime: 121 }, 120, { classifiedErrors: true });
+      resolveWorkflowScope({ endTime: 121 }, 120);
     } catch (caught) {
       error = caught;
     }
@@ -70,8 +65,8 @@ describe("resolveWorkflowScope", () => {
     expect(toPublicError(error as MuxAiError).facts).toEqual({ reason: "exceeds_duration", endTime: 121, assetDurationSeconds: 120 });
   });
 
-  it("with classified errors, codes a missing duration as asset_duration_unavailable", () => {
-    expect(() => resolveWorkflowScope({ startTime: 1 }, undefined, { classifiedErrors: true, assetId: "asset-1" })).toThrow(expect.objectContaining({
+  it("codes a missing duration as asset_duration_unavailable", () => {
+    expect(() => resolveWorkflowScope({ startTime: 1 }, undefined, { assetId: "asset-1" })).toThrow(expect.objectContaining({
       code: "asset_duration_unavailable",
       source: "asset",
       facts: { assetId: "asset-1" },
@@ -108,10 +103,10 @@ describe("resolveRenderableVideoScope", () => {
     ).toThrow("does not include any renderable video");
   });
 
-  it("with classified errors, codes a scope with no renderable video as invalid_scope (no_video)", () => {
+  it("codes a scope with no renderable video as invalid_scope (no_video)", () => {
     let error: unknown;
     try {
-      resolveRenderableVideoScope({ startTime: 100, endTime: 120 }, 120, 90, { classifiedErrors: true, assetId: "asset-1" });
+      resolveRenderableVideoScope({ startTime: 100, endTime: 120 }, 120, 90, { assetId: "asset-1" });
     } catch (caught) {
       error = caught;
     }
@@ -124,7 +119,7 @@ describe("resolveRenderableVideoScope", () => {
   });
 
   it("with classified errors, passes the opt-in on to the scope check", () => {
-    expect(() => resolveRenderableVideoScope({ endTime: 121 }, 120, 90, { classifiedErrors: true })).toThrow(expect.objectContaining({
+    expect(() => resolveRenderableVideoScope({ endTime: 121 }, 120, 90)).toThrow(expect.objectContaining({
       code: "invalid_scope",
       facts: expect.objectContaining({ reason: "exceeds_duration" }),
     }));

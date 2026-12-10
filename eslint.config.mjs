@@ -42,9 +42,6 @@ const CLASSIFIED_ERROR_MODULES = [
 const CLASSIFIED_ERROR_SYNTAX = [{
   selector: "ThrowStatement > :matches(NewExpression, CallExpression)[callee.name='Error']",
   message: "Throw a classified MuxAiError (or internalError()/assertNever() for this code's own failures) so the failure keeps its source across step boundaries.",
-}, {
-  selector: ":matches(NewExpression[callee.name='LegacyMuxAiError'], CallExpression[callee.name='legacyWrapError'])",
-  message: "This module is on the classified error model: raise a MuxAiError (see docs/ERRORS.md) and pass errors up with wrapError().",
 }];
 
 export default antfu({
@@ -101,9 +98,8 @@ export default antfu({
     "no-restricted-syntax": ["error", ...SRC_RESTRICTED_SYNTAX],
   },
 }, {
-  // Modules on the classified error model (docs/ERRORS.md): no plain `throw new Error`
-  // and no legacy errors. Add a module when its sites are migrated; once every module
-  // is, this applies to all of src/ and the legacy class goes away.
+  // Modules held to the classified error model (docs/ERRORS.md): no plain `throw new Error`.
+  // Add a module once its plain errors are classified.
   files: CLASSIFIED_ERROR_MODULES,
   rules: {
     "no-restricted-syntax": ["error", ...SRC_RESTRICTED_SYNTAX, ...CLASSIFIED_ERROR_SYNTAX],

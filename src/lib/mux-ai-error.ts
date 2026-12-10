@@ -3,15 +3,6 @@ import { WORKFLOW_DESERIALIZE, WORKFLOW_SERIALIZE } from "@workflow/serde";
 import type { TokenUsage } from "../types.ts";
 
 import { classifiedErrorOf, isClassifiedError, throwIfWorkflowControlFlow } from "./error-guards.ts";
-// The legacy payload type, for MuxAiError's WORKFLOW_SERIALIZE return type only.
-// LegacyMuxAiError (in legacy-mux-ai-error.ts) extends MuxAiError and overrides its
-// static serializer to write this pre-classification shape, and TypeScript requires an
-// overriding static method to return a type the base one allows, so the base return
-// type names it. The import is type only and is erased from the output, so it adds no
-// runtime import back to the legacy module, which itself imports MuxAiError at runtime
-// to extend it (a runtime cycle there could break class definition order). It goes away
-// with the legacy module.
-import type { LegacySerializedMuxAiError } from "./legacy-mux-ai-error.ts";
 import { detectLeakReason } from "./output-safety.ts";
 import { getErrorTokenUsage } from "./token-usage.ts";
 
@@ -78,16 +69,6 @@ export type MuxAiErrorFactValue = string | number | boolean | null | MuxAiErrorF
  * input itself, rather than passing on its end user's, can re-attribute the failure.
  */
 export type MuxAiErrorFacts = Readonly<Record<string, MuxAiErrorFactValue>>;
-
-/**
- * Opts a shared helper into raising classified errors. A workflow passes it once it has
- * moved onto the classified model; without it, the helper fails exactly as it did
- * before, so workflows that haven't moved see no change. It goes away once every
- * caller has moved and classified errors become the only behavior.
- */
-export interface ClassifiedErrorsOption {
-  classifiedErrors?: boolean;
-}
 
 /**
  * What a code implies, in any catalog built on {@link ClassifiedError}: its type,
@@ -197,6 +178,14 @@ export const MUX_AI_ERROR_CODES = {
   STATIC_RENDITION_CHANGED: "static_rendition_changed",
   /** Mux didn't finish the static rendition within the polling budget. Facts: `assetId`, `attempts`, `pollIntervalMs`, `lastStatus`. */
   STATIC_RENDITION_TIMEOUT: "static_rendition_timeout",
+  /** Mux reported the asset's shot detection as `errored`. Facts: `assetId`. */
+  SHOTS_GENERATION_FAILED: "shots_generation_failed",
+  /** Mux skipped shot detection for the asset, e.g. because it has no video track. Facts: `assetId`. */
+  SHOTS_GENERATION_SKIPPED: "shots_generation_skipped",
+  /** The asset's shots were deleted, so there are none to use. Facts: `assetId`. */
+  SHOTS_DELETED: "shots_deleted",
+  /** Mux didn't finish shot detection within the polling budget. Facts: `assetId`, `attempts`, `pollIntervalMs`, `lastStatus`. */
+  SHOTS_GENERATION_TIMEOUT: "shots_generation_timeout",
   /**
    * The provider says the account the service running the SDK uses is out of credits or
    * quota, or hit a spend or usage limit. Retrying won't help until someone changes the
@@ -303,6 +292,14 @@ export const MUX_AI_ERROR_CATALOG = {
   // but retryable, since a later attempt may finish in time.
   [MUX_AI_ERROR_CODES.DUBBING_TIMEOUT]: { type: MUX_AI_ERROR_TYPES.TIMEOUT_ERROR, source: MUX_AI_ERROR_SOURCES.UPSTREAM, dependency: MUX_AI_ERROR_DEPENDENCIES.AI_PROVIDER, transient: false, retryable: true },
   [MUX_AI_ERROR_CODES.STATIC_RENDITION_TIMEOUT]: { type: MUX_AI_ERROR_TYPES.TIMEOUT_ERROR, source: MUX_AI_ERROR_SOURCES.UPSTREAM, dependency: MUX_AI_ERROR_DEPENDENCIES.MUX_VIDEO, transient: false, retryable: true },
+  // Not retryable: Mux keeps an asset's shots `errored`, so they must be deleted and generated again first.
+  [MUX_AI_ERROR_CODES.SHOTS_GENERATION_FAILED]: { type: MUX_AI_ERROR_TYPES.PROCESSING_ERROR, source: MUX_AI_ERROR_SOURCES.UPSTREAM, dependency: MUX_AI_ERROR_DEPENDENCIES.MUX_VIDEO, transient: false, retryable: false },
+  [MUX_AI_ERROR_CODES.SHOTS_GENERATION_SKIPPED]: { type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR, source: MUX_AI_ERROR_SOURCES.ASSET },
+  // Not retryable: the shots must be generated again first.
+  [MUX_AI_ERROR_CODES.SHOTS_DELETED]: { type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR, source: MUX_AI_ERROR_SOURCES.ASSET },
+  // A polling timeout: not transient, since the whole polling budget was already spent,
+  // but retryable, since a later attempt may find detection finished.
+  [MUX_AI_ERROR_CODES.SHOTS_GENERATION_TIMEOUT]: { type: MUX_AI_ERROR_TYPES.TIMEOUT_ERROR, source: MUX_AI_ERROR_SOURCES.UPSTREAM, dependency: MUX_AI_ERROR_DEPENDENCIES.MUX_VIDEO, transient: false, retryable: true },
   [MUX_AI_ERROR_CODES.AUDIO_TRACK_MISSING]: { type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR, source: MUX_AI_ERROR_SOURCES.ASSET },
   [MUX_AI_ERROR_CODES.PRIMARY_AUDIO_TRACK_CONFLICT]: { type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR, source: MUX_AI_ERROR_SOURCES.ASSET },
   // Retryable although asset-sourced: the asset changed mid-run, and a new job uses the new settings.
@@ -736,8 +733,7 @@ export class MuxAiError extends ClassifiedError<MuxAiErrorType, MuxAiErrorCode, 
     );
   }
 
-  // Subclasses with their own codec (LegacyMuxAiError) write their own shape.
-  static [WORKFLOW_SERIALIZE](instance: MuxAiError): SerializedMuxAiError | LegacySerializedMuxAiError {
+  static [WORKFLOW_SERIALIZE](instance: MuxAiError): SerializedMuxAiError {
     const incomplete = instance as MuxAiError & { finishReason?: string; rawFinishReason?: string };
     return {
       v: 2,

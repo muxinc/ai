@@ -151,83 +151,72 @@ describe("provider API keys for other calls", () => {
       .toMatchObject(notConfigured({ provider: "hive", reason: "api_key_missing", settings: ["HIVE_API_KEY", "hiveApiKey"] }));
   });
 
-  it("keeps a plain Error without the opt-in", async () => {
+  it("codes a missing key from resolved credentials the same way", async () => {
     const { resolveProviderApiKeyFromCredentials } = await import("../../src/lib/workflow-credentials");
 
-    const error = await caught(() => resolveProviderApiKeyFromCredentials("openai", {}));
-
-    expect(MuxAiError.is(error)).toBe(false);
-    expect(error).toBeInstanceOf(Error);
+    expect(await caught(async () => resolveProviderApiKeyFromCredentials("openai", {})))
+      .toMatchObject(notConfigured({ provider: "openai", reason: "api_key_missing", settings: ["OPENAI_API_KEY", "openaiApiKey"] }));
   });
 });
 
-describe("embedding models (opt-in)", () => {
-  const cases: Array<{ name: string; run: (opts: { classifiedErrors?: boolean }) => Promise<unknown>; expected: Record<string, unknown> }> = [
+describe("embedding models", () => {
+  const cases: Array<{ name: string; run: () => Promise<unknown>; expected: Record<string, unknown> }> = [
     {
       name: "a missing API key",
-      run: async (opts) => {
+      run: async () => {
         const { createEmbeddingModelFromConfig } = await import("../../src/lib/providers");
-        return createEmbeddingModelFromConfig("openai", "text-embedding-3-small", undefined, opts);
+        return createEmbeddingModelFromConfig("openai", "text-embedding-3-small", undefined);
       },
       expected: notConfigured({ provider: "openai", reason: "api_key_missing", settings: ["OPENAI_API_KEY", "openaiApiKey"] }),
     },
     {
       name: "a missing default model",
-      run: async (opts) => {
+      run: async () => {
         const { resolveEmbeddingModelConfig } = await import("../../src/lib/providers");
-        return resolveEmbeddingModelConfig({ provider: "baseten" }, opts);
+        return resolveEmbeddingModelConfig({ provider: "baseten" });
       },
       expected: notConfigured({ provider: "baseten", reason: "model_missing", settings: ["BASETEN_EMBEDDING_MODEL"] }),
     },
     {
       name: "a missing endpoint URL",
-      run: async (opts) => {
+      run: async () => {
         vi.stubEnv("BASETEN_API_KEY", "bt-key");
         const { createEmbeddingModelFromConfig } = await import("../../src/lib/providers");
-        return createEmbeddingModelFromConfig("baseten", "mux-embedding-model", undefined, opts);
+        return createEmbeddingModelFromConfig("baseten", "mux-embedding-model", undefined);
       },
       expected: notConfigured({ provider: "baseten", reason: "base_url_missing", settings: ["BASETEN_EMBEDDING_URL", "basetenEmbeddingUrl"] }),
     },
     {
       name: "an endpoint URL that isn't a dedicated deployment",
-      run: async (opts) => {
+      run: async () => {
         vi.stubEnv("BASETEN_API_KEY", "bt-key");
         vi.stubEnv("BASETEN_EMBEDDING_URL", "https://llm.example.com/v1");
         const { createEmbeddingModelFromConfig } = await import("../../src/lib/providers");
-        return createEmbeddingModelFromConfig("baseten", "mux-embedding-model", undefined, opts);
+        return createEmbeddingModelFromConfig("baseten", "mux-embedding-model", undefined);
       },
       expected: notConfigured({ provider: "baseten", reason: "base_url_unsupported", settings: ["BASETEN_EMBEDDING_URL", "basetenEmbeddingUrl"] }),
     },
     {
       name: "an unsupported provider",
-      run: async (opts) => {
+      run: async () => {
         const { createEmbeddingModelFromConfig } = await import("../../src/lib/providers");
-        return createEmbeddingModelFromConfig("anthropic" as never, "m" as never, undefined, opts);
+        return createEmbeddingModelFromConfig("anthropic" as never, "m" as never, undefined);
       },
       expected: { code: "model_unsupported", source: "request", ...NOT_RETRIED, facts: { reason: "provider_unsupported", provider: "anthropic", inputs: ["provider"] } },
     },
     {
       name: "a missing API key from the environment-only resolver",
-      run: async (opts) => {
+      run: async () => {
         const { resolveEmbeddingModel } = await import("../../src/lib/providers");
-        return resolveEmbeddingModel({ provider: "google" }, opts);
+        return resolveEmbeddingModel({ provider: "google" });
       },
       expected: notConfigured({ provider: "google", reason: "api_key_missing", settings: ["GOOGLE_GENERATIVE_AI_API_KEY"] }),
     },
   ];
 
   for (const { name, run, expected } of cases) {
-    it(`classifies ${name} with the opt-in, and keeps it a plain Error (step-retried, as before) without`, async () => {
-      const classified = await caught(() => run({ classifiedErrors: true }));
-      expect(classified).toMatchObject(expected);
-
-      vi.resetModules();
-      const legacy = await caught(() => run({}));
-      expect(MuxAiError.is(legacy)).toBe(false);
-      expect(legacy).toBeInstanceOf(Error);
-      expect((legacy as Error).name).toBe("Error");
-      // Same text as the classified error's developer message, as before classification.
-      expect((legacy as Error).message).toBe((classified as Error).message);
+    it(`classifies ${name}`, async () => {
+      expect(await caught(run)).toMatchObject(expected);
     });
   }
 });

@@ -713,7 +713,7 @@ async function downloadAndUploadDubbedAudio({
     key: audioKey,
     body: dubbedAudio,
     contentType: Object.keys(formats).find(type => formats[type] === extension)!,
-  }, storageAdapter, { classifiedErrors: true });
+  }, storageAdapter);
 
   const presignedUrl = await createPresignedGetUrlWithStorageAdapter({
     accessKeyId: s3AccessKeyId,
@@ -785,7 +785,7 @@ async function downloadAndUploadDubTranscript({
       key: vttKey,
       body: transcriptVtt,
       contentType: "text/vtt",
-    }, storageAdapter, { classifiedErrors: true });
+    }, storageAdapter);
 
     const presignedUrl = await createPresignedGetUrlWithStorageAdapter({
       accessKeyId: s3AccessKeyId,
@@ -880,7 +880,7 @@ async function translateAudioInternal(
 
   const credentials = providedCredentials;
   const effectiveStorageAdapter = storageAdapter;
-  const trackPassthrough = validateTrackPassthrough(providedTrackPassthrough, { classifiedErrors: true }) ?? buildMuxAiTrackPassthrough("translate-audio");
+  const trackPassthrough = validateTrackPassthrough(providedTrackPassthrough) ?? buildMuxAiTrackPassthrough("translate-audio");
 
   const uploadToMux = uploadToMuxOption !== false; // Default to true
   const uploadToS3 = uploadToS3Option || uploadToMux || uploadCaptionsToMux; // Defaults to uploadToMux; Mux uploads force S3 staging
@@ -911,7 +911,7 @@ async function translateAudioInternal(
   }
 
   // Fetch asset data and playback ID from Mux
-  const { asset: initialAsset, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options.assetSnapshot, { classifiedErrors: true });
+  const { asset: initialAsset, playbackId, policy } = await getPlaybackIdForAsset(assetId, credentials, options.assetSnapshot);
   const assetDurationSeconds = getAssetDurationSecondsFromAsset(initialAsset);
 
   // With no audio there is nothing to dub. Mux marks the audio static
@@ -1185,7 +1185,6 @@ async function translateAudioInternal(
             presignedUrl: presignedUrl!,
             passthrough: trackPassthrough,
             credentials,
-            classifiedErrors: true,
           });
         } catch (error) {
           // Only the asset fetch before any delete throws; create failures come back as outcomes.
@@ -1207,7 +1206,7 @@ async function translateAudioInternal(
           if (outcome.kind === "blocked") {
             throw trackReplacementBlockedError(outcome, { message: `${outcome.reason} The dubbed audio is still staged in storage.`, facts });
           }
-          // Classified inside the step (we opted in); add what this workflow knows.
+          // Classified inside the step; add what this workflow knows.
           const failure = trackWriteFailure(outcome);
           Object.assign(failure, { facts: { ...facts, ...failure.facts } });
           failure.message = `Failed to add dubbed audio track to Mux asset: ${failure.message}. The dubbed audio is still staged in storage.`;

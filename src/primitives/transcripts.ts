@@ -1,8 +1,6 @@
 import { requestIdOf } from "../lib/dependency-error.ts";
 import { throwIfWorkflowControlFlow } from "../lib/error-guards.ts";
 import { isUndeterminedLanguageCode } from "../lib/language-codes.ts";
-import { LegacyMuxAiError, legacyWrapError } from "../lib/legacy-mux-ai-error.ts";
-import type { ClassifiedErrorsOption } from "../lib/mux-ai-error.ts";
 import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError, wrapError } from "../lib/mux-ai-error.ts";
 import { isAudioOnlyAsset } from "../lib/mux-assets.ts";
 import { getMuxStreamOrigin } from "../lib/mux-url.ts";
@@ -23,7 +21,7 @@ export interface VTTCue {
   text: string;
 }
 
-export interface TranscriptFetchOptions extends ClassifiedErrorsOption {
+export interface TranscriptFetchOptions {
   languageCode?: string;
   cleanTranscript?: boolean;
   /** Optional asset-relative time range used to filter transcript cues. */
@@ -32,7 +30,7 @@ export interface TranscriptFetchOptions extends ClassifiedErrorsOption {
   shouldSign?: boolean;
   credentials?: WorkflowCredentialsInput;
   /**
-   * When true, throws a customer-safe `MuxAiError` if no usable transcript can
+   * When true, throws a classified `MuxAiError` if no usable transcript can
    * be retrieved (no ready text track, missing track id, or empty transcript).
    *
    * Default behavior is non-fatal and returns an empty `transcriptText`.
@@ -816,20 +814,20 @@ export interface TranscriptFetchStepResult {
  * {@link buildTranscriptUrl}). An empty transcript is reported through
  * `emptyReason` rather than thrown, so callers decide whether that is an
  * error or a skip; {@link fetchTranscriptForAsset} is the wrapper that turns
- * it into a customer-safe error when `required`.
+ * it into a classified error when `required`.
  *
  * Throws on an HTTP/network failure while fetching the VTT file, so Workflow
  * DevKit's normal step-retry applies to that genuinely-transient case.
  */
 export async function fetchTranscriptDataForUrl(
   transcriptUrl: string,
-  options: Pick<TranscriptFetchOptions, "cleanTranscript" | "scope" | "classifiedErrors"> = {},
+  options: Pick<TranscriptFetchOptions, "cleanTranscript" | "scope"> = {},
 ): Promise<TranscriptFetchStepResult> {
   "use step";
   const { cleanTranscript = true, scope } = options;
 
   try {
-    const rawVtt = options.classifiedErrors ? await fetchTranscriptVtt(transcriptUrl) : await fetchTranscriptVttLegacy(transcriptUrl);
+    const rawVtt = await fetchTranscriptVtt(transcriptUrl);
     const effectiveScope = hasWorkflowScopeBoundaries(scope) ? scope : undefined;
     const scopedVtt = filterVttByScope(rawVtt, effectiveScope);
     const transcriptText = cleanTranscript ? extractTextFromVTT(scopedVtt) : scopedVtt;
@@ -844,19 +842,8 @@ export async function fetchTranscriptDataForUrl(
 
     return { transcriptText };
   } catch (error) {
-    if (options.classifiedErrors) {
-      wrapError(error, "Failed to fetch transcript", { call: "fetch_transcript" });
-    }
-    legacyWrapError(error, "Failed to fetch transcript");
+    wrapError(error, "Failed to fetch transcript", { call: "fetch_transcript" });
   }
-}
-
-async function fetchTranscriptVttLegacy(transcriptUrl: string): Promise<string> {
-  const response = await fetch(transcriptUrl);
-  if (!response.ok) {
-    throw new Error(`Failed to fetch transcript (HTTP ${response.status})`);
-  }
-  return response.text();
 }
 
 /** The transcript's VTT from Mux, failures classified. The URL may carry a signed token, so it stays out of errors. */
@@ -887,7 +874,7 @@ export async function fetchTranscriptForAsset(
   playbackId: string,
   options: TranscriptFetchOptions = {},
 ): Promise<TranscriptResult> {
-  const { required = false, languageCode, cleanTranscript, scope, shouldSign, credentials, classifiedErrors } = options;
+  const { required = false, languageCode, cleanTranscript, scope, shouldSign, credentials } = options;
 
   const track = findCaptionTrack(asset, languageCode);
   if (!track) {
@@ -895,32 +882,25 @@ export async function fetchTranscriptForAsset(
       const availableLanguages = getReadyTextTracks(asset)
         .map(t => t.language_code)
         .filter((code): code is string => !!code);
-      const message = `No caption track found${languageCode ? ` for language ${languageCode}` : ""}. Available languages: ${availableLanguages.join(", ") || "none"}.`;
-      if (classifiedErrors) {
-        throw new MuxAiError(message, {
-          code: MUX_AI_ERROR_CODES.CAPTION_TRACK_NOT_FOUND,
-          type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
-          source: MUX_AI_ERROR_SOURCES.ASSET,
-          facts: { assetId: asset.id, ...(languageCode && { languageCode }), availableLanguages },
-        });
-      }
-      throw new LegacyMuxAiError(message, { type: "validation_error" });
+      throw new MuxAiError(`No caption track found${languageCode ? ` for language ${languageCode}` : ""}. Available languages: ${availableLanguages.join(", ") || "none"}.`, {
+        code: MUX_AI_ERROR_CODES.CAPTION_TRACK_NOT_FOUND,
+        type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
+        source: MUX_AI_ERROR_SOURCES.ASSET,
+        facts: { assetId: asset.id, ...(languageCode && { languageCode }), availableLanguages },
+      });
     }
     return { transcriptText: "" };
   }
 
   if (!track.id) {
     if (required) {
-      if (classifiedErrors) {
-        throw new MuxAiError("Transcript track is missing an id.", {
-          code: MUX_AI_ERROR_CODES.CAPTION_TRACK_ID_MISSING,
-          type: MUX_AI_ERROR_TYPES.PROCESSING_ERROR,
-          source: MUX_AI_ERROR_SOURCES.UPSTREAM,
-          dependency: MUX_AI_ERROR_DEPENDENCIES.MUX_VIDEO,
-          facts: { assetId: asset.id, ...(track.language_code && { languageCode: track.language_code }) },
-        });
-      }
-      throw new LegacyMuxAiError("Transcript track is missing an id.", { type: "validation_error" });
+      throw new MuxAiError("Transcript track is missing an id.", {
+        code: MUX_AI_ERROR_CODES.CAPTION_TRACK_ID_MISSING,
+        type: MUX_AI_ERROR_TYPES.PROCESSING_ERROR,
+        source: MUX_AI_ERROR_SOURCES.UPSTREAM,
+        dependency: MUX_AI_ERROR_DEPENDENCIES.MUX_VIDEO,
+        facts: { assetId: asset.id, ...(track.language_code && { languageCode: track.language_code }) },
+      });
     }
     return { transcriptText: "", track };
   }
@@ -929,7 +909,7 @@ export async function fetchTranscriptForAsset(
 
   let result: TranscriptFetchStepResult;
   try {
-    result = await fetchTranscriptDataForUrl(transcriptUrl, { cleanTranscript, scope, classifiedErrors });
+    result = await fetchTranscriptDataForUrl(transcriptUrl, { cleanTranscript, scope });
   } catch (error) {
     // The step only throws an error for transient network errors that have
     // exhausted WDK's retries. Swallow the error if the transcript is not required,
@@ -951,23 +931,17 @@ export async function fetchTranscriptForAsset(
   // generic Error at the step boundary.
   switch (result.emptyReason) {
     case "no_scoped_cues":
-      if (classifiedErrors) {
-        throw invalidScopeError(
-          "Transcript has no cues in the requested scope.",
-          { reason: "no_transcript", trackId: track.id, ...(scope?.startTime !== undefined && { startTime: scope.startTime }), ...(scope?.endTime !== undefined && { endTime: scope.endTime }) },
-          ["scope"],
-        );
-      }
-      throw new LegacyMuxAiError("Transcript has no cues in the requested scope.", { type: "validation_error" });
+      throw invalidScopeError(
+        "Transcript has no cues in the requested scope.",
+        { reason: "no_transcript", trackId: track.id, ...(scope?.startTime !== undefined && { startTime: scope.startTime }), ...(scope?.endTime !== undefined && { endTime: scope.endTime }) },
+        ["scope"],
+      );
     case "empty_body":
-      if (classifiedErrors) {
-        throw new MuxAiError("Transcript is empty.", {
-          code: MUX_AI_ERROR_CODES.TRANSCRIPT_EMPTY,
-          type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
-          source: MUX_AI_ERROR_SOURCES.ASSET,
-          facts: { assetId: asset.id, trackId: track.id },
-        });
-      }
-      throw new LegacyMuxAiError("Transcript is empty.", { type: "validation_error" });
+      throw new MuxAiError("Transcript is empty.", {
+        code: MUX_AI_ERROR_CODES.TRANSCRIPT_EMPTY,
+        type: MUX_AI_ERROR_TYPES.VALIDATION_ERROR,
+        source: MUX_AI_ERROR_SOURCES.ASSET,
+        facts: { assetId: asset.id, trackId: track.id },
+      });
   }
 }

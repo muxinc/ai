@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { MuxAiError } from "../../src/lib/mux-ai-error";
+import type { MuxAiError } from "../../src/lib/mux-ai-error";
 import { putObjectToS3 } from "../../src/lib/s3-sigv4";
 import { putObjectWithStorageAdapter } from "../../src/lib/storage-adapter";
 import { s3ErrorDetails } from "../../src/lib/storage-errors";
@@ -27,7 +27,7 @@ async function putError(response: Response | Error) {
     }
     return response;
   }));
-  return putObjectToS3({ ...target, classifiedErrors: true }).then(
+  return putObjectToS3(target).then(
     () => {
       throw new Error("expected a rejection");
     },
@@ -48,14 +48,6 @@ describe("s3ErrorDetails", () => {
 });
 
 describe("classified S3 uploads", () => {
-  it("leaves unmigrated callers' errors as they were", async () => {
-    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => s3Error("AccessDenied", 403, "Forbidden")));
-    const error = await putObjectToS3(target).catch(e => e);
-
-    expect(MuxAiError.is(error)).toBe(false);
-    expect(error).toBeInstanceOf(Error);
-  });
-
   it("keeps rejected credentials the service's configuration, with S3's code", async () => {
     // The storage keys come from the service's environment, not the caller.
     expect(await putError(s3Error("AccessDenied", 403, "Forbidden"))).toMatchObject({
@@ -95,18 +87,18 @@ describe("classified S3 uploads", () => {
   });
 
   it("calls missing credentials the service's configuration", async () => {
-    await expect(putObjectWithStorageAdapter({ ...target, accessKeyId: undefined }, undefined, { classifiedErrors: true }))
+    await expect(putObjectWithStorageAdapter({ ...target, accessKeyId: undefined }, undefined))
       .rejects
       .toMatchObject({ code: "storage_not_configured", source: "internal" });
-    await expect(new WorkflowStorageClient({ classifiedErrors: true }).putObject({ ...target, accessKeyId: undefined, secretAccessKey: undefined }))
+    // The client reads keys only from its options and the operation input, so those are what's missing.
+    await expect(new WorkflowStorageClient().putObject({ ...target, accessKeyId: undefined, secretAccessKey: undefined }))
       .rejects
-      .toMatchObject({ code: "storage_not_configured" });
+      .toMatchObject({ code: "storage_not_configured", facts: { missing: ["accessKeyId", "secretAccessKey"] } });
   });
 
-  it("opts in through the workflow storage client", async () => {
+  it("classifies an upload through the workflow storage client", async () => {
     vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => s3Error("SlowDown", 503)));
 
-    await expect(new WorkflowStorageClient({ classifiedErrors: true }).putObject(target)).rejects.toMatchObject({ code: "provider_rate_limited" });
-    await expect(new WorkflowStorageClient().putObject(target)).rejects.not.toHaveProperty("code");
+    await expect(new WorkflowStorageClient().putObject(target)).rejects.toMatchObject({ code: "provider_rate_limited" });
   });
 });

@@ -5,7 +5,7 @@ import { MuxAiError } from "../../src/lib/mux-ai-error";
 
 const SIGNED_URL = "https://image.mux.com/playback-123/storyboard.jpg?token=secret-token";
 const NO_RETRIES = { retries: 0 };
-const CLASSIFIED = { classifiedErrors: true, call: "fetch_storyboard" };
+const CLASSIFIED = { call: "fetch_storyboard" };
 
 function stubFetch(response: Response | Error) {
   vi.stubGlobal("fetch", vi.fn(async () => {
@@ -31,14 +31,14 @@ describe("downloadImageAsBase64", () => {
     });
   });
 
-  it("keeps throwing plain errors without the opt-in", async () => {
+  it("names the call fetch_image by default", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     stubFetch(new Response("missing", { status: 404, statusText: "Not Found" }));
 
     const error = await downloadImageAsBase64(SIGNED_URL, NO_RETRIES).catch(e => e);
 
-    expect(MuxAiError.is(error)).toBe(false);
-    expect(error.message).toBe("HTTP 404: Not Found");
+    expect(MuxAiError.is(error)).toBe(true);
+    expect(error).toMatchObject({ dependency: "mux_video", facts: { call: "fetch_image", status: 404 } });
   });
 
   it("classifies an HTTP failure as Mux Video's, with the status and no URL", async () => {
@@ -122,17 +122,8 @@ describe("downloadImagesAsBase64", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     stubFetch(new Response("missing", { status: 404 }));
 
-    const error = await downloadImagesAsBase64([SIGNED_URL], NO_RETRIES, 5, { classifiedErrors: true, call: "fetch_thumbnail" }).catch(e => e);
+    const error = await downloadImagesAsBase64([SIGNED_URL], NO_RETRIES, 5, { call: "fetch_thumbnail" }).catch(e => e);
 
     expect(error).toMatchObject({ dependency: "mux_video", facts: { call: "fetch_thumbnail", status: 404 } });
-  });
-
-  it("keeps throwing plain errors without the opt-in", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    stubFetch(new Response("missing", { status: 404, statusText: "Not Found" }));
-
-    const error = await downloadImagesAsBase64([SIGNED_URL], NO_RETRIES).catch(e => e);
-
-    expect(MuxAiError.is(error)).toBe(false);
   });
 });

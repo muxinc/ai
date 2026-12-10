@@ -1,7 +1,6 @@
 import pRetry, { AbortError } from "p-retry";
 
 import { requestIdOf } from "./dependency-error.ts";
-import type { ClassifiedErrorsOption } from "./mux-ai-error.ts";
 import { MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
 import { muxVideoError } from "./mux-video-errors.ts";
 
@@ -62,10 +61,10 @@ export interface AnthropicFileUploadResult {
 }
 
 /**
- * Opts a download in to classified errors. Every caller downloads a Mux image (a
- * storyboard or thumbnail), so failures are Mux Video's, named by `call`.
+ * How a failed download is classified. Every caller downloads a Mux image (a storyboard
+ * or thumbnail), so failures are Mux Video's, named by `call`.
  */
-export interface ImageDownloadErrorOptions extends ClassifiedErrorsOption {
+export interface ImageDownloadErrorOptions {
   /** The `call` fact on a classified failure (default `fetch_image`). */
   call?: string;
 }
@@ -89,7 +88,7 @@ const DEFAULT_OPTIONS: Required<ImageDownloadOptions> = {
  *
  * @param url - The image URL to download
  * @param options - Download configuration options
- * @param errorOptions - Opts in to classified errors (see {@link ImageDownloadErrorOptions})
+ * @param errorOptions - How a failed download is classified (see {@link ImageDownloadErrorOptions})
  * @returns Promise resolving to ImageDownloadResult with base64 data and metadata
  * @throws Error if download fails after all retries
  */
@@ -188,9 +187,6 @@ export async function downloadImageAsBase64(
       },
     },
   ).catch((error: unknown) => {
-    if (!errorOptions.classifiedErrors) {
-      throw error;
-    }
     throw imageDownloadError(failure, errorOptions.call ?? "fetch_image", error);
   });
 }
@@ -232,7 +228,7 @@ function imageDownloadError(failure: ImageDownloadFailure | undefined, call: str
  * @param urls - Array of image URLs to download
  * @param options - Download configuration options
  * @param maxConcurrent - Maximum concurrent downloads (default: 5)
- * @param errorOptions - Opts in to classified errors (see {@link ImageDownloadErrorOptions})
+ * @param errorOptions - How a failed download is classified (see {@link ImageDownloadErrorOptions})
  * @returns Promise resolving to array of ImageDownloadResult (in same order as input URLs)
  */
 export async function downloadImagesAsBase64(

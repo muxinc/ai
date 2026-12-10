@@ -120,7 +120,7 @@ describe("getPlaybackIdForAsset", () => {
   });
 
   it("with classified errors, codes a snapshot for a different asset as the service's own asset_snapshot_mismatch", async () => {
-    const promise = getPlaybackIdForAsset("asset-other", undefined, asset, { classifiedErrors: true });
+    const promise = getPlaybackIdForAsset("asset-other", undefined, asset);
     await expect(promise).rejects.toMatchObject({
       code: "asset_snapshot_mismatch",
       type: "server_error",
@@ -133,7 +133,7 @@ describe("getPlaybackIdForAsset", () => {
     const retrieve = vi.fn().mockResolvedValue(asset);
     vi.mocked(getMuxClientFromEnv).mockResolvedValue({ createClient: async () => ({ video: { assets: { retrieve } } }) } as any);
 
-    const promise = getPlaybackIdForAsset("asset-other", undefined, undefined, { classifiedErrors: true });
+    const promise = getPlaybackIdForAsset("asset-other", undefined, undefined);
     await expect(promise).rejects.toMatchObject({
       code: "asset_id_mismatch",
       type: "processing_error",

@@ -252,7 +252,7 @@ To keep that compatibility, we need to follow these guidelines.
 
 ### Errors
 
-Raise every failure as a classified `MuxAiError` (or with `internalError()` / `assertNever()` for this code's own failures), never `throw new Error`. Modules not yet on the model still raise legacy errors; a lint rule enforces the model in the modules listed in `CLASSIFIED_ERROR_MODULES` (`eslint.config.mjs`). The [Errors guide](./docs/ERRORS.md) covers choosing a type, source and code, when a new code is worth adding, when to make one public, and how to move a module onto the model.
+Raise every failure as a classified `MuxAiError` (or with `internalError()` / `assertNever()` for this code's own failures), never `throw new Error`. A lint rule enforces this in the modules listed in `CLASSIFIED_ERROR_MODULES` (`eslint.config.mjs`). The [Errors guide](./docs/ERRORS.md) covers choosing a type, source and code, when a new code is worth adding, when to make one public, and how to add a module to the lint scope.
 
 ## Submitting Changes
 

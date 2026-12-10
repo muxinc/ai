@@ -15,8 +15,6 @@ Every failure `@mux/ai` raises on purpose is a `MuxAiError` that says what kind 
 - **Consumers** handling failures: what the fields mean, how retries work, and what to show end users.
 - **Contributors**, people and coding agents alike, raising failures: how to classify one, and when a new code is worth adding.
 
-Modules are moving onto this model one at a time. Until a module has moved, its failures are [legacy errors](#legacy-errors), which keep their previous behaviour.
-
 ## The model
 
 | Field | Answers | Example |
@@ -129,6 +127,10 @@ A remote service reached over the network. Libraries running in-process are neve
 | `primary_audio_track_conflict` | `validation_error` | `asset` |  | yes | Writing an audio track would replace the asset's primary audio track, which can't be replaced. Facts: `languageCode`, `conflictingTracks`. |
 | `static_rendition_changed` | `processing_error` | `asset` |  | yes | The asset's static rendition settings changed while waiting for its rendition. A new job uses the new settings. Facts: `assetId`. |
 | `static_rendition_timeout` | `timeout_error` | `upstream` | `mux_video` | yes | Mux didn't finish the static rendition within the polling budget. Facts: `assetId`, `attempts`, `pollIntervalMs`, `lastStatus`. |
+| `shots_generation_failed` | `processing_error` | `upstream` | `mux_video` | yes | Mux reported the asset's shot detection as `errored`. Facts: `assetId`. |
+| `shots_generation_skipped` | `validation_error` | `asset` |  | yes | Mux skipped shot detection for the asset, e.g. because it has no video track. Facts: `assetId`. |
+| `shots_deleted` | `validation_error` | `asset` |  | yes | The asset's shots were deleted, so there are none to use. Facts: `assetId`. |
+| `shots_generation_timeout` | `timeout_error` | `upstream` | `mux_video` | yes | Mux didn't finish shot detection within the polling budget. Facts: `assetId`, `attempts`, `pollIntervalMs`, `lastStatus`. |
 | `audio_unprocessable` | `validation_error` | `asset` | named by the site | yes | The provider can't process the asset's audio. The site names the dependency. Facts: `call`, `status`, `providerCode`, `reason` (`corrupt`, `unsupported_format`, `too_long`, `too_short`). |
 | `image_unprocessable` | `validation_error` | `asset` | named by the site | yes | The provider says it can't process an image taken from the asset (invalid or unreadable). The site names the dependency. Facts: `call`, `providerCode`. |
 | `signing_credentials_missing` | `server_error` | `internal` |  | no | Signed playback needs signing keys the service running the SDK didn't provide. |
@@ -169,7 +171,7 @@ A remote service reached over the network. Libraries running in-process are neve
 
 A failed remote call climbs as far as the information allows. A per-dependency rule that recognizes the response (a provider's own error code, say) gives it a specific code. So does a call site that knows whose the failure is: a Mux 404 on an asset's track is `asset_resource_not_found`, and a Mux 401 on an API call is `account_credentials_rejected`. A response nothing recognizes gets a fallback code for what was observed (the `dependency_*` codes above): its HTTP status, a timeout, no response, or an answer with an error of its own (`dependency_response_failed`). They name what happened, never a cause, since a status means different things to different dependencies. Like every code, each implies one type and source: the classification the status rules give it. A count of them shows which dependencies' responses still need rules.
 
-A failure without a code still has a type and source; that's normal for conditions not yet worth naming. A module that hasn't moved onto the model yet raises its conditions as [legacy errors](#legacy-errors) rather than with these codes.
+A failure without a code still has a type and source; that's normal for conditions not yet worth naming.
 
 ## Retries
 
@@ -206,31 +208,6 @@ None of this is end-user data.
 3. **Otherwise, by type:** generic wording for timeouts, capacity, content policy, and other failures (worded "try again" when retryable).
 
 Codes, facts and messages are internal by default; only an explicit mapping makes a code and some of its facts public. `MUX_AI_ERROR_GENERIC_MESSAGES` holds the generic wording, and `genericPublicMessage()` picks it for an error (steps 2 and 3), for reuse in your own view. Consumers with their own vocabulary (e.g. API parameter names) can override the message per public code and keep the rest of the view.
-
-A [legacy error](#legacy-errors) is the one exception: its message was written as end-user text, so the view shows it as it always has.
-
-## Legacy errors
-
-A module not yet on this model raises legacy errors: `MuxAiError`s whose message is end-user text. They keep everything consumers relied on before classification:
-
-- the `__robots_error` brand, `publicType`, `publicMessage` (the same as `message`) and `retryable`
-- the public view shows `publicMessage` verbatim with `publicType`
-- they are never step-retried, and they cross step boundaries in their previous shape
-
-They also have a `type` and an approximate `source`, but no `code` or `facts`. Code handling them by those older fields keeps working until its module moves; new code should use `type`, `source` and `code`, and `toPublicError()` for end-user text.
-
-As each module moves, its failures become classified errors, and its plain `throw new Error(...)` failures become classified too. The legacy fields go away when the last module has moved.
-
-### Shared helpers opt in per workflow
-
-Modules move one workflow at a time. A helper several workflows share can't switch to classified errors for all of them at once without changing what the workflows that haven't moved raise, so its classified errors are opt-in:
-
-- **Model calls** take a `ModelCallContext` (`call`, `provider`, `model`). With one, content-policy blocks, incomplete or unusable output, and provider API failures are classified where they happen, with those facts. Without one, they fail as before.
-- **Other shared helpers** take `classifiedErrors: true` (`ClassifiedErrorsOption`), e.g. `fetchVttFromMux()` and `replaceAndCreateTextTrack()`. Without it, they fail as before. A helper that reports a failure as a result rather than a throw (e.g. a failed track write) classifies it inside the step and returns it as the result's `error`: a classified error crosses the step boundary intact, where the raw error would keep only its message.
-
-An internal helper whose only callers have already moved (e.g. `createTextTrackOnMux()`, used only by `editCaptions()`) classifies its errors without an opt-in.
-
-A workflow that moves passes the opt-in to every shared helper it calls. Once every caller has, the opt-in becomes the only behavior and goes away with the legacy fields.
 
 ## Building your own errors on the same model
 
@@ -276,7 +253,7 @@ const toPublic = createPublicErrorView<string, string>({
 
 - **A step whose retries ran out is wrapped.** Once a transient error has failed a step's last attempt, Workflow DevKit doesn't hand the workflow that error: it throws a new `FatalError` ("Step … failed after N retries: …") with the step's error as `cause`. The classified error survives as that `cause`, with its code, facts and usage, but code that inspects the error directly sees an unclassified `FatalError`. Call `classifiedErrorOf(error)` before inspecting or recording a step's error in a workflow: it returns the classified error the error is, or the first one down its `cause` chain (so inside the wrapper), and `undefined` when there is none; use `classifiedErrorOf(error) ?? error` to keep the original otherwise. The SDK's workflows already do, through `wrapError()` and the error handling every workflow ends with, so their errors reach you classified. Your own workflow code that catches a step's error needs it too. An error that fails a step on its first attempt (non-transient) reaches the workflow as itself.
 - **Workflow DevKit's control flow passes through.** When a replay diverges, Workflow DevKit rejects a step's promise with a `ReplayDivergenceError` and expects it to leave the workflow function untouched, so the runtime can recover the run. `isWorkflowControlFlowError(error)` recognizes it (and `WorkflowSuspension`) by name, and `throwIfWorkflowControlFlow(error)` rethrows it and returns for anything else. `wrapError()`, the SDK's workflows and their best-effort fallbacks rethrow it unchanged; a catch in your own workflow code should too, rather than wrap it, fall back or record it as a failure. Make `throwIfWorkflowControlFlow(error)` the first line of any catch in a workflow function that records, transforms or falls back from a failure, and call it on every rejection's `reason` before handling `Promise.allSettled()` results. A catch inside a step never receives one.
-- **Reading a classified error back can't fail.** A deserializer that throws makes Workflow DevKit hand the workflow an unclassified error ("Failed to hydrate step error") instead of the real one. `MuxAiError`'s deserializer reads a stored error with `readSerializedClassification()`, which never throws: a record reads as written whatever its version, and a missing or malformed field gets a fallback (type `server_error`, source `internal`, empty facts and causes, not retryable). `classificationInit()` and `restoreClassification()` use it too, so your own classified error's codec gets the same guarantee when it builds on them, doesn't read the record's fields itself, and its constructor accepts that fallback type and source. This guarantee covers classified errors; the legacy error shape is frozen and slated for removal, and its codec is unchanged.
+- **Reading a classified error back can't fail.** A deserializer that throws makes Workflow DevKit hand the workflow an unclassified error ("Failed to hydrate step error") instead of the real one. `MuxAiError`'s deserializer reads a stored error with `readSerializedClassification()`, which never throws: a record reads as written whatever its version, and a missing or malformed field gets a fallback (type `server_error`, source `internal`, empty facts and causes, not retryable). `classificationInit()` and `restoreClassification()` use it too, so your own classified error's codec gets the same guarantee when it builds on them, doesn't read the record's fields itself, and its constructor accepts that fallback type and source.
 - **Payloads are versioned.** The hooks write a versioned shape and read every earlier one, so a run can always replay errors it wrote before.
 - **Class IDs include the package version.** Workflow DevKit identifies a serialized class by an ID derived from the module that defines it, which for a package includes its entry point and version (e.g. `@mux/ai/workflows@1.2.3`). Worlds that pin each run to the deployment that started it replay with the same build, so upgrading `@mux/ai` is safe. Worlds that don't pin runs can fail to revive these errors in a run that spans an upgrade.
 
@@ -294,17 +271,21 @@ const toPublic = createPublicErrorView<string, string>({
 Helpers:
 
 - **Remote calls:** classify where the call is made, while the status is still in hand. `dependencyError()` (in `dependency-error.ts`) gives every failure a code, and the code sets the type and source. A per-dependency rule that recognized the response passes its `code`. Otherwise a 404 or 401/403 the caller attributed gets that source's code (`notFoundSource: "asset"` is `asset_resource_not_found`, `authSource: "account"` is `account_credentials_rejected`), and anything else the status's [fallback code](#dependency-failure-codes) (`dependencyFailureCode()`): no response, 408, 425, 429 and 5xx are `upstream` and transient; other statuses are `internal`, a request we built. The code's retry policy wins over the status rules, and the site's own `transient`/`retryable` win over both. It records `call`, `status` and `requestId`, and takes `idempotent: false` for calls that may have taken effect (a create), so a timeout, no-response or 5xx failure isn't step-retried, whatever the code. `dependencyErrorFrom()` does the same for an error thrown by an SDK client, reading its status.
-- **Provider API failures:** each provider means different things by the same status (a 429 can be a short rate limit or a spent quota), so each gets its own classifier, keyed by the `ModelCallContext`'s provider: `google-errors.ts` for Google (rules from Google's error docs: a per-day quota or a 402 is `provider_quota_exhausted`, any other 429 `provider_rate_limited`, 401/403, or a 400 whose `ErrorInfo` reason names a bad or restricted API key, `provider_credentials_rejected`, 503 `provider_unavailable`, 504 a timeout) and `openai-errors.ts` for OpenAI, like `elevenlabs-errors.ts` for ElevenLabs, `hive-errors.ts` for Hive and `google-vision-errors.ts` for Google Vision. A call made with `fetch` instead of the AI SDK uses the module's `fetch` variant (e.g. `openAIFetchError()`). A workflow raises a dependency's errors through its module rather than keeping that dependency's rules itself; what stays in the workflow is what's specific to it, such as how moderation aggregates per-sample failures. Mux Video calls go through `mux-video-errors.ts`, which also keeps Mux's error type (`muxErrorType`). Keep what a dependency says as validated tokens in facts; its free text reaches the scrubbed `causes` through the error's message, never facts. A provider without one keeps its raw error until a workflow that uses it moves.
+- **Provider API failures:** each provider means different things by the same status (a 429 can be a short rate limit or a spent quota), so each gets its own classifier, keyed by the `ModelCallContext`'s provider: `google-errors.ts` for Google (rules from Google's error docs: a per-day quota or a 402 is `provider_quota_exhausted`, any other 429 `provider_rate_limited`, 401/403, or a 400 whose `ErrorInfo` reason names a bad or restricted API key, `provider_credentials_rejected`, 503 `provider_unavailable`, 504 a timeout) and `openai-errors.ts` for OpenAI, like `elevenlabs-errors.ts` for ElevenLabs, `hive-errors.ts` for Hive and `google-vision-errors.ts` for Google Vision. A call made with `fetch` instead of the AI SDK uses the module's `fetch` variant (e.g. `openAIFetchError()`). A workflow raises a dependency's errors through its module rather than keeping that dependency's rules itself; what stays in the workflow is what's specific to it, such as how moderation aggregates per-sample failures. Mux Video calls go through `mux-video-errors.ts`, which also keeps Mux's error type (`muxErrorType`). Keep what a dependency says as validated tokens in facts; its free text reaches the scrubbed `causes` through the error's message, never facts. A provider without one is classified from what the AI SDK reports: `internal`, and step-retried only when the AI SDK judges the failure retryable.
+- **Model calls:** pass a `ModelCallContext` (`call`, `provider`, `model`) to the model-call helpers; content-policy blocks, incomplete or unusable output, and provider API failures are classified where they happen, with those facts.
+- **Failures returned as results:** a helper that reports a failure as a result rather than a throw (e.g. a failed track write) classifies it inside the step and returns it as the result's `error`: a classified error crosses the step boundary intact, where the raw error would keep only its message.
 - **This code's own failures:** `internalError()` and `assertNever()`, which records what was unexpected as `what` and the value as `value` (a short primitive, or its type).
 - **Passing errors up:** `wrapError()` passes a classified error through, merging facts, and turns anything unclassified into an `internal` failure. Pass facts naming the operation (`call`, or the ids it worked on), so the record says where it failed. An unclassified error with a classified error down its `cause` chain counts as classified: `wrapError()` rethrows that inner error, with the site's facts merged in, rather than wrapping the outer one (see `classifiedErrorOf()` under [Serialization](#serialization)). Workflow DevKit's control-flow errors pass through untouched.
 
 Override `retryable` or `transient` only with a one-line comment saying why, and prefer a fact that explains it (a transient `status` makes a failure transient by rule).
 
-### Moving a module onto the model
+### Adding a module to the lint scope
 
-1. Replace each `LegacyMuxAiError` and plain `throw new Error(...)` with a classified `MuxAiError`, and `legacyWrapError()` with `wrapError()`.
-2. Keep what end users see: where a legacy message told them something they can act on, or carried a fact they could use, give the condition a public code whose wording carries the same information (see [When to make a code public](#when-to-make-a-code-public)).
-3. Add the module to `CLASSIFIED_ERROR_MODULES` in `eslint.config.mjs`. There, a lint rule bans plain `throw new Error`, `LegacyMuxAiError` and `legacyWrapError()`.
+A lint rule bans plain `throw new Error` in the modules listed in `CLASSIFIED_ERROR_MODULES` (`eslint.config.mjs`). To add one:
+
+1. Replace each plain `throw new Error(...)` with a classified `MuxAiError`.
+2. Keep what end users see: where a plain error's message told them something they can act on, or carried a fact they could use, give the condition a public code whose wording carries the same information (see [When to make a code public](#when-to-make-a-code-public)).
+3. Add the module to `CLASSIFIED_ERROR_MODULES`.
 
 ### When to add a code
 

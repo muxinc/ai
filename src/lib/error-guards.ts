@@ -1,4 +1,3 @@
-import type { LegacyMuxAiError } from "./legacy-mux-ai-error.ts";
 import type { ClassifiedError } from "./mux-ai-error.ts";
 
 /*
@@ -17,21 +16,6 @@ export function isClassifiedError(value: unknown): value is ClassifiedError {
   );
 }
 
-/**
- * Whether `value` is a legacy error, whose message is end-user text: a
- * {@link LegacyMuxAiError} from any copy of the SDK, or a consumer's own legacy error
- * with the same fields. Duck-typed, so it also matches one revived across a step boundary.
- */
-export function isLegacyMuxAiError(value: unknown): value is LegacyMuxAiError {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "__robots_error" in value &&
-    value.__robots_error === true &&
-    typeof (value as { publicMessage?: unknown }).publicMessage === "string"
-  );
-}
-
 /** How far down a `cause` chain {@link classifiedErrorOf} looks. */
 const MAX_CAUSE_DEPTH = 5;
 
@@ -45,18 +29,13 @@ const MAX_CAUSE_DEPTH = 5;
  * Looking down the chain, rather than matching that wrapper's shape or message, also covers any
  * other wrapper that keeps the original as its `cause`.
  *
- * Stops at a legacy error: returns it when it's classified (the SDK's are) and `undefined` when
- * it isn't, so a legacy error is never mistaken for the classified error it wraps. Returns
- * `undefined` for anything else with no classified error within {@link MAX_CAUSE_DEPTH} links.
+ * Returns `undefined` when there's no classified error within {@link MAX_CAUSE_DEPTH} links.
  * Callers that want the original back use `classifiedErrorOf(error) ?? error`.
  */
 export function classifiedErrorOf(error: unknown): ClassifiedError | undefined {
   const seen = new Set<object>();
   let current = error;
   for (let depth = 0; depth < MAX_CAUSE_DEPTH && typeof current === "object" && current !== null && !seen.has(current); depth += 1) {
-    if (isLegacyMuxAiError(current)) {
-      return isClassifiedError(current) ? current : undefined;
-    }
     if (isClassifiedError(current)) {
       return current;
     }

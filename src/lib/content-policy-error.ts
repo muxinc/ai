@@ -5,7 +5,6 @@ import type { TokenUsage } from "../types.ts";
 
 import { dependencyError, requestIdOf } from "./dependency-error.ts";
 import { googleCallError } from "./google-errors.ts";
-import { LegacyMuxAiError } from "./legacy-mux-ai-error.ts";
 import type { MuxAiErrorFacts } from "./mux-ai-error.ts";
 import { internalError, MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
 import { openAICallError } from "./openai-errors.ts";
@@ -100,11 +99,9 @@ export interface ContentPolicyBlock {
 }
 
 /**
- * Which model call failed: its name, provider and model. Passing one opts the call
- * into classified errors (see `ClassifiedErrorsOption`), with these as facts:
- * content-policy blocks, incomplete or unusable output, and provider API failures for
- * providers with their own classifier (see {@link classifyModelCallError}). Without
- * one, the call fails as it did before classification.
+ * Which model call failed: its name, provider and model, recorded as facts on the call's
+ * classified errors: content-policy blocks, incomplete or unusable output, and provider
+ * API failures for providers with their own classifier (see {@link classifyModelCallError}).
  */
 export interface ModelCallContext {
   call: string;
@@ -123,34 +120,7 @@ function withUsage(error: MuxAiError, usage: TokenUsage | undefined): MuxAiError
   return error;
 }
 
-/**
- * Thrown when the model stopped for a reason other than a normal `stop`
- * (e.g. `length` when the output token limit was reached) so the structured
- * output was never parsed. The AI SDK would otherwise surface a metadata-free
- * `NoOutputGeneratedError`. MuxAiError's custom Workflow codec preserves the
- * metadata; detect it with {@link isIncompleteGenerationError}.
- */
-export class IncompleteGenerationError extends LegacyMuxAiError {
-  readonly finishReason: string;
-  readonly rawFinishReason?: string;
-  readonly usage?: TokenUsage;
-
-  constructor(finishReason: string, rawFinishReason?: string, usage?: TokenUsage) {
-    const reason = rawFinishReason ?? finishReason;
-    const message = finishReason === "length" ?
-      `The model reached its output limit before producing a complete response (finish reason: ${reason}).` :
-      `The model stopped before producing a complete response (finish reason: ${reason}).`;
-    super(message, {
-      type: "processing_error",
-      retryable: finishReason !== "length",
-    });
-    this.finishReason = finishReason;
-    this.rawFinishReason = rawFinishReason;
-    this.usage = usage;
-  }
-}
-
-/** A model call that stopped early: the legacy {@link IncompleteGenerationError}, or its classified form. */
+/** A model call that stopped early: `model_output_truncated` or `model_output_incomplete`, with the finish reason as fields. */
 export type IncompleteGeneration = MuxAiError & { finishReason: string; rawFinishReason?: string };
 
 export function isIncompleteGenerationError(error: unknown): error is IncompleteGeneration {
@@ -158,14 +128,10 @@ export function isIncompleteGenerationError(error: unknown): error is Incomplete
 }
 
 /**
- * An early stop: classified with a `context`, otherwise the legacy error. Hitting the
- * output limit is deterministic (the same input hits it again) and ours to fix by
- * splitting the work; any other early stop is the provider's.
+ * An early stop. Hitting the output limit is deterministic (the same input hits it
+ * again) and ours to fix by splitting the work; any other early stop is the provider's.
  */
-export function incompleteGenerationError(finishReason: string, rawFinishReason: string | undefined, usage: TokenUsage | undefined, context?: ModelCallContext): MuxAiError {
-  if (!context) {
-    return new IncompleteGenerationError(finishReason, rawFinishReason, usage);
-  }
+export function incompleteGenerationError(finishReason: string, rawFinishReason: string | undefined, usage: TokenUsage | undefined, context: ModelCallContext): MuxAiError {
   const reason = rawFinishReason ?? finishReason;
   const facts = { ...modelCallFacts(context), finishReason, ...(rawFinishReason && { rawFinishReason }) };
   const error = finishReason === "length" ?
@@ -196,19 +162,19 @@ interface GeneratedOutput<T> {
 }
 
 /**
- * Normalizes content-policy failures. With a `context`, also classifies the call's
- * other failures where they happen (see {@link classifyModelCallError}).
+ * Normalizes content-policy failures, and classifies the call's other failures where
+ * they happen (see {@link classifyModelCallError}).
  */
-export async function withContentPolicyErrorHandling<T>(operation: () => Promise<T>, context?: ModelCallContext): Promise<T> {
+export async function withContentPolicyErrorHandling<T>(operation: () => Promise<T>, context: ModelCallContext): Promise<T> {
   try {
     return await normalizeContentPolicyErrors(operation, context);
   } catch (error) {
-    throw (context && classifyModelCallError(error, context)) ?? error;
+    throw classifyModelCallError(error, context) ?? error;
   }
 }
 
 /** Content-policy normalization only; provider failures stay raw so a retry loop can judge them. */
-async function normalizeContentPolicyErrors<T>(operation: () => Promise<T>, context?: ModelCallContext): Promise<T> {
+async function normalizeContentPolicyErrors<T>(operation: () => Promise<T>, context: ModelCallContext): Promise<T> {
   try {
     return await operation();
   } catch (error) {
@@ -223,8 +189,8 @@ async function normalizeContentPolicyErrors<T>(operation: () => Promise<T>, cont
  */
 export async function withContentPolicyAwareRetry<T>(
   operation: () => Promise<T>,
-  retryOptions?: RetryOptions,
-  context?: ModelCallContext,
+  retryOptions: RetryOptions | undefined,
+  context: ModelCallContext,
 ): Promise<T> {
   const retriedUsage: TokenUsage[] = [];
   try {
@@ -244,7 +210,7 @@ export async function withContentPolicyAwareRetry<T>(
     return includeRetriedUsage(response, retriedUsage);
   } catch (error) {
     // Classified only once retries are exhausted: the retry loop judges raw provider errors.
-    rethrowWithTokenUsage((context && classifyModelCallError(error, context)) ?? error, retriedUsage);
+    rethrowWithTokenUsage(classifyModelCallError(error, context) ?? error, retriedUsage);
   }
 }
 
@@ -283,9 +249,8 @@ function includeRetriedUsage<T>(response: T, retriedUsage: TokenUsage[]): T {
   return Object.create(Object.getPrototypeOf(response), descriptors);
 }
 
-export function rethrowContentPolicyError(error: unknown, context?: ModelCallContext): never {
-  // Classified callers only: without a context the raw flag is rethrown and step-retried, as before.
-  if (context?.provider === "openai" && isOpenAIPromptFlag(error)) {
+export function rethrowContentPolicyError(error: unknown, context: ModelCallContext): never {
+  if (context.provider === "openai" && isOpenAIPromptFlag(error)) {
     throwContentPolicyError({ reason: OPENAI_PROMPT_FLAGGED }, getContentPolicyTokenUsage(error), context, { intermittent: true, cause: error });
   }
 
@@ -405,13 +370,12 @@ function classifyUnusableOutput(last: unknown, error: unknown, context: ModelCal
  * Reads structured output only after checking the finish reason. AI SDK
  * intentionally leaves output unresolved for non-`stop` finishes, so
  * accessing `output` first would throw a metadata-free
- * `NoOutputGeneratedError`. Content-policy stops become a
- * `content_policy_error`; every other non-`stop` finish (`length`, `error`,
- * `other`, ...) becomes an {@link IncompleteGenerationError} that keeps the
- * finish reason and token usage. With a `context`, these are classified, and a `stop`
- * with no output is `model_output_missing`.
+ * `NoOutputGeneratedError`. Content-policy stops become `content_policy_blocked`;
+ * every other non-`stop` finish (`length`, `error`, `other`, ...) becomes an early
+ * stop (see {@link incompleteGenerationError}) that keeps the finish reason and token
+ * usage, and a `stop` with no output is `model_output_missing`.
  */
-export function getGeneratedOutputWithContentPolicyHandling<T>(response: GeneratedOutput<T>, context?: ModelCallContext): T {
+export function getGeneratedOutputWithContentPolicyHandling<T>(response: GeneratedOutput<T>, context: ModelCallContext): T {
   if (response.finishReason === "content-filter") {
     const rawReason = PolicyTokenSchema.safeParse(response.rawFinishReason);
     const reason = rawReason.success && isContentPolicyReason(rawReason.data) ?
@@ -431,9 +395,6 @@ export function getGeneratedOutputWithContentPolicyHandling<T>(response: Generat
     );
   }
 
-  if (!context) {
-    return response.output;
-  }
   let output: T;
   try {
     output = response.output;
@@ -454,34 +415,21 @@ export function getGeneratedOutputWithContentPolicyHandling<T>(response: Generat
   return output;
 }
 
-function throwContentPolicyError(block: ContentPolicyBlock, usage?: TokenUsage, context?: ModelCallContext, options?: { intermittent?: boolean; cause?: unknown }): never {
+function throwContentPolicyError(block: ContentPolicyBlock, usage: TokenUsage | undefined, context: ModelCallContext, options?: { intermittent?: boolean; cause?: unknown }): never {
   const category = block.category ? `; category: ${block.category}` : "";
-  if (context) {
-    throw withUsage(new MuxAiError(`The supplied content was blocked by a content policy (reason: ${block.reason}${category}).`, {
-      code: MUX_AI_ERROR_CODES.CONTENT_POLICY_BLOCKED,
-      type: MUX_AI_ERROR_TYPES.CONTENT_POLICY_ERROR,
-      source: MUX_AI_ERROR_SOURCES.ASSET,
-      dependency: MUX_AI_ERROR_DEPENDENCIES.AI_PROVIDER,
-      facts: { ...modelCallFacts(context), reason: block.reason, ...(block.category && { category: block.category }) },
-      // An intermittent block (OpenAI's prompt flag) usually passes on a later, identical attempt,
-      // so the step runner retries it, as it did before classification; once those retries are
-      // spent it fails as a content-policy block. Every other block is final.
-      ...(options?.intermittent && { transient: true, retryable: true }),
-      // Kept so the provider's status and message survive in the error's `causes`.
-      ...(options?.cause !== undefined && { cause: options.cause }),
-    }), usage);
-  }
-  const contentPolicyError = new LegacyMuxAiError(
-    `The supplied content was blocked by a content policy (reason: ${block.reason}${category}).`,
-    {
-      type: "content_policy_error",
-      retryable: false,
-    },
-  );
-  if (usage) {
-    (contentPolicyError as MuxAiError & { usage?: TokenUsage }).usage = usage;
-  }
-  throw contentPolicyError;
+  throw withUsage(new MuxAiError(`The supplied content was blocked by a content policy (reason: ${block.reason}${category}).`, {
+    code: MUX_AI_ERROR_CODES.CONTENT_POLICY_BLOCKED,
+    type: MUX_AI_ERROR_TYPES.CONTENT_POLICY_ERROR,
+    source: MUX_AI_ERROR_SOURCES.ASSET,
+    dependency: MUX_AI_ERROR_DEPENDENCIES.AI_PROVIDER,
+    facts: { ...modelCallFacts(context), reason: block.reason, ...(block.category && { category: block.category }) },
+    // An intermittent block (OpenAI's prompt flag) usually passes on a later, identical attempt,
+    // so the step runner retries it, as it did before classification; once those retries are
+    // spent it fails as a content-policy block. Every other block is final.
+    ...(options?.intermittent && { transient: true, retryable: true }),
+    // Kept so the provider's status and message survive in the error's `causes`.
+    ...(options?.cause !== undefined && { cause: options.cause }),
+  }), usage);
 }
 
 export function extractContentPolicyBlock(error: unknown): ContentPolicyBlock | undefined {
@@ -689,7 +637,7 @@ export function modelStepError(error: unknown, message: string, facts: MuxAiErro
  * Anything else is kept as given, and is coded by status (Vertex AI included: its errors aren't
  * the Gemini API's).
  */
-function canonicalModelProvider(provider: string): string {
+export function canonicalModelProvider(provider: string): string {
   if (provider === "google.generative-ai") {
     return "google";
   }

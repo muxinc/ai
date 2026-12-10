@@ -1,7 +1,6 @@
 import { WORKFLOW_DESERIALIZE, WORKFLOW_SERIALIZE } from "@workflow/serde";
 import { describe, expect, it } from "vitest";
 
-import { LegacyMuxAiError } from "../../src/lib/legacy-mux-ai-error.ts";
 import type { MuxAiErrorCode, MuxAiErrorFacts, MuxAiErrorInit } from "../../src/lib/mux-ai-error.ts";
 import { MUX_AI_ERROR_CATALOG, MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "../../src/lib/mux-ai-error.ts";
 import { resolveLegacyMp4SupportRendition } from "../../src/lib/mux-static-renditions.ts";
@@ -36,13 +35,6 @@ describe("toPublicError", () => {
     expect(view({ type: MUX_AI_ERROR_TYPES.TIMEOUT_ERROR, source: MUX_AI_ERROR_SOURCES.UPSTREAM, dependency: MUX_AI_ERROR_DEPENDENCIES.MUX_VIDEO, transient: false })).toBe(`${MUX_AI_ERROR_GENERIC_MESSAGES.timeout} Please try again.`);
     expect(view({ type: MUX_AI_ERROR_TYPES.PROCESSING_ERROR, source: MUX_AI_ERROR_SOURCES.UPSTREAM, dependency: MUX_AI_ERROR_DEPENDENCIES.MUX_VIDEO, facts: { status: 503 } })).toBe(`${MUX_AI_ERROR_GENERIC_MESSAGES.unavailable} Please try again.`);
     expect(view({ type: MUX_AI_ERROR_TYPES.SERVER_ERROR, source: MUX_AI_ERROR_SOURCES.INTERNAL })).toBe(MUX_AI_ERROR_GENERIC_MESSAGES.failed);
-  });
-
-  it("shows a legacy error's message as end-user text, with its type and retryability", () => {
-    const error = new LegacyMuxAiError("No caption track found for language fr.", { type: "validation_error" });
-
-    expect(toPublicError(error)).toEqual({ type: "validation_error", message: "No caption track found for language fr.", retryable: false });
-    expect(toPublicError(acrossStepBoundary(error))).toEqual(toPublicError(error));
   });
 
   it("keeps a public code and only its allowed facts", () => {
@@ -177,6 +169,10 @@ describe("toPublicError", () => {
       "parameter_out_of_range",
       "playback_id_not_found",
       "primary_audio_track_conflict",
+      "shots_deleted",
+      "shots_generation_failed",
+      "shots_generation_skipped",
+      "shots_generation_timeout",
       "static_rendition_changed",
       "static_rendition_failed",
       "static_rendition_timeout",
@@ -213,14 +209,6 @@ describe("createPublicErrorView", () => {
       message: "The model returned 3 unusable results.",
       retryable: false,
       facts: { returnedCount: 3 },
-    });
-  });
-
-  it("puts a legacy error's own wording ahead of any mapping", () => {
-    expect(view(new LegacyMuxAiError("Try a shorter asset.", { type: "validation_error" }))).toEqual({
-      type: "validation_error",
-      message: "Try a shorter asset.",
-      retryable: false,
     });
   });
 });
@@ -305,6 +293,10 @@ describe("public wording of the SDK's failures", () => {
     ["a scope with no shots in it", "invalid_scope", { reason: "no_shots", startTime: 10, endTime: 12 }, "The requested time range can't be used for this asset."],
     ["a static rendition that wasn't ready in time", "static_rendition_timeout", { assetId: "asset-1", waitedMs: 600_000, maxWaitMs: 600_000, lastStatus: "preparing" }, "The asset's static rendition wasn't ready in time. Please try again in a moment."],
     ["an asset with no usable playback ID", "playback_id_not_found", { assetId: "asset-1" }, "The asset has no public or signed playback ID. DRM playback IDs aren't supported."],
+    ["shot detection that failed", "shots_generation_failed", { assetId: "asset-1" }, "Mux couldn't detect shots for asset asset-1. Delete its shots and generate them again, then try again."],
+    ["shot detection Mux skipped", "shots_generation_skipped", { assetId: "asset-1" }, "Mux skipped shot detection for asset asset-1; it may have no video track."],
+    ["shots that were deleted", "shots_deleted", {}, "The shots for the asset have been deleted. Generate them again, then try again."],
+    ["shot detection that wasn't finished in time", "shots_generation_timeout", { assetId: "asset-1", attempts: 60, pollIntervalMs: 2000, lastStatus: "pending" }, "Shot detection for asset asset-1 wasn't finished in time. Please try again in a moment."],
     [
       "an mp4_support rendition that's too large",
       "static_rendition_unsupported",

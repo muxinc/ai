@@ -16,8 +16,7 @@ import type {
   WorkflowMuxClient,
 } from "../types.ts";
 
-import type { ClassifiedErrorsOption } from "./mux-ai-error.ts";
-import { providerConfigError, providerNotConfiguredError } from "./provider-config-errors.ts";
+import { providerNotConfiguredError } from "./provider-config-errors.ts";
 import type { SigningContext } from "./url-signing.ts";
 import { decryptFromWorkflow, isEncryptedPayload } from "./workflow-crypto.ts";
 
@@ -258,23 +257,19 @@ const PROVIDER_API_KEY_SETTINGS = {
   // `satisfies` keeps the env var names in sync with the Env schema.
 } as const satisfies Record<ApiKeyProvider, { credential: keyof WorkflowCredentials; envVar: keyof Env }>;
 
-/**
- * With `classifiedErrors`, a missing key is `provider_not_configured`; without it, a plain
- * `Error` as before (embeddings haven't moved onto classified errors yet).
- */
+/** A missing key is `provider_not_configured`. */
 export function resolveProviderApiKeyFromCredentials(
   provider: ApiKeyProvider,
   resolved: WorkflowCredentials,
-  options: ClassifiedErrorsOption = {},
 ): string {
   const record = resolved as Record<string, unknown>;
   const { credential, envVar } = PROVIDER_API_KEY_SETTINGS[provider];
   const apiKey = readString(record, credential) ?? env[envVar];
   if (!apiKey) {
-    throw providerConfigError(providerNotConfiguredError(
+    throw providerNotConfiguredError(
       `${provider} API key is required. Provide ${provider} credentials via workflow credentials or set ${envVar} environment variable.`,
       { provider, reason: "api_key_missing", settings: [envVar, credential] },
-    ), options);
+    );
   }
 
   return apiKey;
@@ -295,8 +290,7 @@ export async function resolveProviderApiKey(
   credentials?: WorkflowCredentialsInput,
 ): Promise<string> {
   const resolved = await resolveWorkflowCredentials(credentials);
-  // Only workflows on the classified error model call this (through getApiKeyFromEnv).
-  return resolveProviderApiKeyFromCredentials(provider, resolved, { classifiedErrors: true });
+  return resolveProviderApiKeyFromCredentials(provider, resolved);
 }
 
 /**
