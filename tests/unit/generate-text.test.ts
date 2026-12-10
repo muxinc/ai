@@ -390,7 +390,7 @@ describe("generateText", () => {
 
     const result = await generateText("asset-123", { artifacts: [{ key: "x_post", channel: "x" }] });
     expect(generateTextWithModel).toHaveBeenCalledTimes(3);
-    expect(JSON.parse(call(2).prompt).spans).toEqual([{ id: "p_2", text: "x".repeat(300), budgets: [{ unit: "characters", value: 255 }] }]);
+    expect(JSON.parse(call(2).prompt).spans).toEqual([{ id: "p_2", text: "x".repeat(300), lengths: [{ unit: "characters", value: 300 }], budgets: [{ unit: "characters", value: 255 }] }]);
     expect(call(2).messages).toBeUndefined();
     expect(call(2).prompt).not.toContain(BRIEF.centralIdea);
     expect(call(2).prompt).not.toContain("Keep exactly.");
