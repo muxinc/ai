@@ -132,13 +132,16 @@ describe("downloadImageAsBase64", () => {
     // Transient, so the step runner retries it, but the download stops at the first one.
     ["a non-image reply", new Response("<html></html>", { headers: { "content-type": "text/html" } }), 1],
   ] as const)("retries %s in the download's own loop only when its error is transient", async (_, response, attempts) => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     stubFetch(response);
 
     const error = await downloadImageAsBase64(SIGNED_URL, { retries: 2, retryDelay: 1, maxRetryDelay: 1 }, CLASSIFIED).catch(e => e);
 
     expect(error).toBeInstanceOf(MuxAiError);
     expect(fetch).toHaveBeenCalledTimes(attempts);
+    // Only retried failures are logged, and never with the URL's signed token.
+    expect(warn).toHaveBeenCalledTimes(attempts === 1 ? 0 : attempts + attempts - 1);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("secret-token");
   });
 });
 

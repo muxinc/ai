@@ -2,7 +2,7 @@ import pRetry, { AbortError } from "p-retry";
 
 import { requestIdOf } from "./dependency-error.ts";
 import { isClassifiedError } from "./error-guards.ts";
-import { internalError, MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
+import { internalError, MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError, stripUrlQueries } from "./mux-ai-error.ts";
 import { muxVideoError } from "./mux-video-errors.ts";
 
 const BASE64_CHUNK_SIZE = 0x8000;
@@ -92,8 +92,9 @@ export async function downloadImageAsBase64(
   const call = errorOptions.call ?? "fetch_image";
   let attemptCount = 0;
 
-  // Each attempt throws its classified error, and whether to retry it is decided from that
-  // error (`transient`), as the step runner decides. The last attempt's error is reported.
+  // Each attempt throws its classified error, retried only when it's transient, as the step
+  // runner decides; anything else is wrapped in an AbortError, which stops the download.
+  // The last attempt's error is the one reported.
   const downloaded = await pRetry(
     async () => {
       attemptCount++;
@@ -138,12 +139,15 @@ export async function downloadImageAsBase64(
       } catch (error) {
         clearTimeout(timeoutId);
 
-        if (error instanceof AbortError || isClassifiedError(error)) {
+        if (error instanceof AbortError) {
           throw error;
         }
 
-        // A network error, the timeout, or the body dropping while it's read: retried.
-        throw imageDownloadError({ kind: "no_response", timedOut: error instanceof Error && error.name === "AbortError" }, call, error);
+        // A network error, the timeout, or the body dropping while it's read is no response.
+        const classified = isClassifiedError(error) ?
+          error :
+            imageDownloadError({ kind: "no_response", timedOut: error instanceof Error && error.name === "AbortError" }, call, error);
+        throw classified.transient ? classified : new AbortError(classified);
       }
     },
     {
@@ -152,9 +156,9 @@ export async function downloadImageAsBase64(
       maxTimeout: opts.maxRetryDelay,
       factor: opts.exponentialBackoff ? 2 : 1,
       randomize: true, // Add jitter to prevent thundering herd
-      shouldRetry: ({ error }) => isClassifiedError(error) && error.transient,
       onFailedAttempt: (error) => {
-        console.warn(`Image download attempt ${error.attemptNumber} failed for ${url}`);
+        // Without the query, which can carry a signed playback token.
+        console.warn(`Image download attempt ${error.attemptNumber} failed for ${stripUrlQueries(url)}`);
         if (error.retriesLeft > 0) {
           console.warn(`Retrying... (${error.retriesLeft} attempts left)`);
         }
