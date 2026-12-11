@@ -11,6 +11,7 @@ import {
   withContentPolicyAwareRetry,
 } from "../lib/content-policy-error.ts";
 import type { ModelCallContext } from "../lib/content-policy-error.ts";
+import { throwIfWorkflowControlFlow } from "../lib/error-guards.ts";
 import { getLanguageCodePair, getLanguageName } from "../lib/language-codes.ts";
 import type { LanguageCodePair, SupportedISO639_1 } from "../lib/language-codes.ts";
 import {
@@ -518,6 +519,10 @@ function collectSettledTranslationsOrRethrow(
   }
 
   if (failures.length > 0) {
+    // Workflow DevKit's control flow from any chunk's step wins over the other failures.
+    for (const failure of failures) {
+      throwIfWorkflowControlFlow(failure);
+    }
     const partialUsage = [...priorUsage, ...results.map(result => result.usage)];
     for (const failure of failures.slice(1)) {
       const usage = getErrorTokenUsage(failure);
@@ -1112,6 +1117,11 @@ async function translateChunkWithFallback({
   }
 }
 
+/**
+ * Runs in the workflow body, not a step, so each chunk is its own step: a long
+ * asset can't outlast one step's time limit, and a retry redoes one chunk
+ * instead of every chunk already translated.
+ */
 async function translateCaptionTrack({
   vttContent,
   assetDurationSeconds,
@@ -1135,8 +1145,6 @@ async function translateCaptionTrack({
   neverTranslate?: string[];
   providerOptions?: TranslationProviderOptions;
 }): Promise<TranslateStepResult> {
-  "use step";
-
   const chunkPlan = buildTranslationChunkRequests(vttContent, assetDurationSeconds, chunking);
   if (!chunkPlan) {
     return translateVttWithAI({
