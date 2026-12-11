@@ -16,6 +16,8 @@ Workflows in this project are exported with the `"use workflow"` directive, whic
 
 [Mux Robots](https://www.mux.com/docs/guides/robots) runs hosted versions of many of these workflows as API jobs. Where an SDK workflow has a different name from its Robots workflow, it is also exported under the Robots name in camelCase, so `summarize` and `getSummaryAndTags` are the same function. The original names stay available.
 
+Prefer Robots when a hosted workflow's controls fit your task and you want Mux to manage execution. Mux prepares the media inputs and runs the model using your Mux credentials, with no separate AI-provider key. Receive completed results through a webhook or poll the job. Use the SDK when you need your own provider, model, prompts, or custom pipeline running in your application.
+
 | Robots workflow | SDK export |
 | :-- | :-- |
 | `ask-questions` | `askQuestions` |
