@@ -16,6 +16,11 @@ vi.mock("../../src/lib/workflow-credentials", () => ({
   resolveWorkflowCredentials: async () => ({}),
 }));
 
+vi.mock("../../src/lib/image-download", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/lib/image-download")>();
+  return { ...actual, downloadImageAsBase64: vi.fn(actual.downloadImageAsBase64) };
+});
+
 vi.mock("../../src/lib/thumbnail-urls", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../src/lib/thumbnail-urls")>();
   return { ...actual, getThumbnailUrlsFromTimestamps: vi.fn(actual.getThumbnailUrlsFromTimestamps) };
@@ -30,6 +35,7 @@ const {
 } = await import("../../src/lib/mux-assets");
 const { resolveMuxSigningContext } = await import("../../src/lib/workflow-credentials");
 const { getThumbnailUrlsFromTimestamps } = await import("../../src/lib/thumbnail-urls");
+const { downloadImageAsBase64 } = await import("../../src/lib/image-download");
 const { MuxAiError } = await import("../../src/lib/mux-ai-error");
 const { toPublicError } = await import("../../src/lib/public-error");
 const { providerNotConfiguredError } = await import("../../src/lib/provider-config-errors");
@@ -557,5 +563,58 @@ describe("every sample failing", () => {
     const error = await moderationError("asset-123", { provider: "hive" });
 
     expect(JSON.stringify(toPublicError(error))).not.toContain("failedSamples");
+  });
+});
+
+describe("getModerationScores base64 thumbnails", () => {
+  function downloaded(url: string) {
+    return { url, base64Data: "data:image/png;base64,QUJD", buffer: new Uint8Array([65, 66, 67]), contentType: "image/png", sizeBytes: 3, attempts: 1 };
+  }
+
+  beforeEach(() => {
+    vi.mocked(downloadImageAsBase64).mockImplementation(async url => downloaded(url));
+  });
+
+  it("downloads each thumbnail once and sends OpenAI its data URI", async () => {
+    mockFetch.mockImplementation(async () => jsonResponse(200, { results: [{ category_scores: { sexual: 0.1, violence: 0.2 } }] }));
+
+    const result = await getModerationScores("asset-123", { provider: "openai", imageSubmissionMode: "base64" });
+
+    expect(result.thumbnailScores).toHaveLength(THUMBNAIL_URLS.length);
+    expect(vi.mocked(downloadImageAsBase64).mock.calls.map(([url]) => url)).toEqual(THUMBNAIL_URLS.map(t => t.url));
+    for (const [, init] of mockFetch.mock.calls) {
+      expect(JSON.parse(init.body).input[0].image_url.url).toBe("data:image/png;base64,QUJD");
+    }
+  });
+
+  it("sends Google Vision the raw base64, without the data URI prefix", async () => {
+    mockFetch.mockImplementation(async () => jsonResponse(200, { responses: [{ safeSearchAnnotation: { adult: "UNLIKELY", violence: "UNLIKELY" } }] }));
+
+    await getModerationScores("asset-123", { provider: "google-vision-api", imageSubmissionMode: "base64" });
+
+    for (const [, init] of mockFetch.mock.calls) {
+      expect(JSON.parse(init.body).requests[0].image).toEqual({ content: "QUJD" });
+    }
+  });
+
+  it("uploads the downloaded bytes to Hive as a file", async () => {
+    mockFetch.mockImplementation(async () => jsonResponse(200, hiveScores()));
+
+    await getModerationScores("asset-123", { provider: "hive", imageSubmissionMode: "base64" });
+
+    for (const [, init] of mockFetch.mock.calls) {
+      const media = (init.body as FormData).get("media") as File;
+      expect(media.type).toBe("image/png");
+      expect(media.size).toBe(3);
+    }
+  });
+
+  it("lets a thumbnail step's control-flow error escape when another thumbnail in the batch failed first", async () => {
+    const divergence = Object.assign(new Error("Replay divergence: step created but not found in invocation queue"), { name: "ReplayDivergenceError" });
+    vi.mocked(downloadImageAsBase64)
+      .mockRejectedValueOnce(new Error("socket hang up"))
+      .mockRejectedValueOnce(divergence);
+
+    await expect(getModerationScores("asset-123", { provider: "hive", imageSubmissionMode: "base64" })).rejects.toBe(divergence);
   });
 });

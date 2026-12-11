@@ -2,10 +2,11 @@ import { z } from "zod";
 
 import { getApiKeyFromEnv } from "../lib/client-factory.ts";
 import { requestIdOf } from "../lib/dependency-error.ts";
+import { throwIfWorkflowControlFlow } from "../lib/error-guards.ts";
 import { googleVisionCallError } from "../lib/google-vision-errors.ts";
 import { hiveCallError } from "../lib/hive-errors.ts";
 import type { ImageDownloadErrorOptions, ImageDownloadOptions } from "../lib/image-download.ts";
-import { downloadImagesAsBase64 } from "../lib/image-download.ts";
+import { downloadImageAsBase64 } from "../lib/image-download.ts";
 import type { MuxAiErrorFacts, MuxAiErrorFactValue, MuxAiErrorInit } from "../lib/mux-ai-error.ts";
 import {
   assertNever,
@@ -513,32 +514,57 @@ function thumbnailErrorSample(entry: { url: string; time?: number }, error: unkn
   };
 }
 
+/**
+ * Runs `processor` over `items`, `maxConcurrent` at a time. Called from the workflow body with a
+ * step as `processor`, so each item is its own step and a retry redoes only that item.
+ */
 async function processConcurrently<T>(
   items: any[],
   processor: (item: any) => Promise<T>,
   maxConcurrent: number = 5,
 ): Promise<T[]> {
-  "use step";
   const results: T[] = [];
 
   for (let i = 0; i < items.length; i += maxConcurrent) {
     const batch = items.slice(i, i + maxConcurrent);
-    const batchPromises = batch.map(processor);
-    const batchResults = await Promise.all(batchPromises);
-    results.push(...batchResults);
+    const outcomes = await Promise.allSettled(batch.map(processor));
+    const failures = outcomes.flatMap(outcome => outcome.status === "rejected" ? [outcome.reason] : []);
+    // Workflow DevKit's control flow from any item's step wins over the other failures.
+    for (const failure of failures) {
+      throwIfWorkflowControlFlow(failure);
+    }
+    if (failures.length > 0) {
+      throw failures[0];
+    }
+    results.push(...outcomes.map(outcome => (outcome as PromiseFulfilledResult<T>).value));
   }
 
   return results;
 }
 
-async function moderateImageWithOpenAI(entry: {
+/** Thumbnails are Mux images, so a base64 download failure is Mux Video's. */
+const THUMBNAIL_DOWNLOAD_ERRORS: ImageDownloadErrorOptions = { call: "fetch_thumbnail" };
+
+/** One thumbnail to moderate, and how to send it to the provider. */
+interface ThumbnailModerationRequest {
   url: string;
-  time?: number;
-  image: string;
-  model: string;
+  time: number;
+  submissionMode: "url" | "base64";
+  downloadOptions?: ImageDownloadOptions;
   credentials?: WorkflowCredentialsInput;
-}): Promise<ThumbnailSample> {
+}
+
+/**
+ * Downloads a thumbnail inside the step that moderates it, so its bytes never cross a step
+ * boundary. A failed download fails the step rather than scoring the sample as failed.
+ */
+function downloadThumbnail(request: ThumbnailModerationRequest) {
+  return downloadImageAsBase64(request.url, request.downloadOptions, THUMBNAIL_DOWNLOAD_ERRORS);
+}
+
+async function moderateImageWithOpenAI(entry: ThumbnailModerationRequest & { model: string }): Promise<ThumbnailSample> {
   "use step";
+  const image = entry.submissionMode === "base64" ? (await downloadThumbnail(entry)).base64Data : entry.url;
   try {
     const { results } = await callOpenAIModerationApi({
       call: "moderate_thumbnails",
@@ -547,7 +573,7 @@ async function moderateImageWithOpenAI(entry: {
         {
           type: "image_url",
           image_url: {
-            url: entry.image,
+            url: image,
           },
         },
       ],
@@ -568,9 +594,6 @@ async function moderateImageWithOpenAI(entry: {
   }
 }
 
-/** Thumbnails are Mux images, so a base64 download failure is Mux Video's. */
-const THUMBNAIL_DOWNLOAD_ERRORS: ImageDownloadErrorOptions = { call: "fetch_thumbnail" };
-
 async function requestOpenAIModeration(
   images: Array<{ url: string; time: number }>,
   model: string,
@@ -579,18 +602,8 @@ async function requestOpenAIModeration(
   downloadOptions?: ImageDownloadOptions,
   credentials?: WorkflowCredentialsInput,
 ): Promise<ThumbnailSample[]> {
-  "use step";
-  const imageUrls = images.map(img => img.url);
-  const timeByUrl = new Map(images.map(img => [img.url, img.time]));
-
-  const targetUrls =
-    submissionMode === "base64" ?
-        (await downloadImagesAsBase64(imageUrls, downloadOptions, maxConcurrent, THUMBNAIL_DOWNLOAD_ERRORS)).map(
-          img => ({ url: img.url, time: timeByUrl.get(img.url), image: img.base64Data, model, credentials }),
-        ) :
-        images.map(img => ({ url: img.url, time: img.time, image: img.url, model, credentials }));
-
-  return processConcurrently(targetUrls, moderateImageWithOpenAI, maxConcurrent);
+  const requests = images.map(img => ({ ...img, submissionMode, downloadOptions, credentials, model }));
+  return processConcurrently(requests, moderateImageWithOpenAI, maxConcurrent);
 }
 
 /**
@@ -891,7 +904,6 @@ async function requestOpenAITranscriptModeration(
   maxConcurrent: number = 5,
   credentials?: WorkflowCredentialsInput,
 ): Promise<TranscriptSample[]> {
-  "use step";
   // Build dynamic, overlapping time windows whose size scales with the asset's
   // duration, then moderate them as array-batched requests. Each window maps to
   // a score carrying its timecodes, mirroring the "max over segments" behavior
@@ -930,24 +942,24 @@ function getHiveCategoryScores(
   return Math.max(...scores, 0);
 }
 
-async function moderateImageWithHive(entry: {
-  url: string;
-  time?: number;
-  source: HiveModerationSource;
-  credentials?: WorkflowCredentialsInput;
-}): Promise<ThumbnailSample> {
+async function moderateImageWithHive(entry: ThumbnailModerationRequest): Promise<ThumbnailSample> {
   "use step";
+  let source: HiveModerationSource = { kind: "url", value: entry.url };
+  if (entry.submissionMode === "base64") {
+    const { buffer, contentType } = await downloadThumbnail(entry);
+    source = { kind: "file", buffer, contentType };
+  }
   try {
     // Inside the try, as for the other providers: a missing key fails the sample, and is classified with the others.
     const apiKey = await getApiKeyFromEnv("hive", entry.credentials);
     const formData = new FormData();
 
-    if (entry.source.kind === "url") {
-      formData.append("url", entry.source.value);
+    if (source.kind === "url") {
+      formData.append("url", source.value);
     } else {
-      const extension = entry.source.contentType.split("/")[1] || "jpg";
-      const blob = new Blob([entry.source.buffer], {
-        type: entry.source.contentType,
+      const extension = source.contentType.split("/")[1] || "jpg";
+      const blob = new Blob([source.buffer], {
+        type: source.contentType,
       });
       formData.append("media", blob, `thumbnail.${extension}`);
     }
@@ -1019,48 +1031,19 @@ async function requestHiveModeration(
   downloadOptions?: ImageDownloadOptions,
   credentials?: WorkflowCredentialsInput,
 ): Promise<ThumbnailSample[]> {
-  "use step";
-
-  const imageUrls = images.map(img => img.url);
-  const timeByUrl = new Map(images.map(img => [img.url, img.time]));
-
-  const targets: Array<{ url: string; time?: number; source: HiveModerationSource; credentials?: WorkflowCredentialsInput }> =
-    submissionMode === "base64" ?
-        (await downloadImagesAsBase64(imageUrls, downloadOptions, maxConcurrent, THUMBNAIL_DOWNLOAD_ERRORS)).map(img => ({
-          url: img.url,
-          time: timeByUrl.get(img.url),
-          source: {
-            kind: "file",
-            buffer: img.buffer,
-            contentType: img.contentType,
-          },
-          credentials,
-        })) :
-        images.map(img => ({
-          url: img.url,
-          time: img.time,
-          source: { kind: "url", value: img.url },
-          credentials,
-        }));
-
-  return await processConcurrently(targets, moderateImageWithHive, maxConcurrent);
+  const requests = images.map(img => ({ ...img, submissionMode, downloadOptions, credentials }));
+  return processConcurrently(requests, moderateImageWithHive, maxConcurrent);
 }
 
-async function moderateImageWithGoogleVision(entry: {
-  url: string;
-  time?: number;
-  image: string;
-  isBase64: boolean;
-  credentials?: WorkflowCredentialsInput;
-}): Promise<ThumbnailSample> {
+async function moderateImageWithGoogleVision(entry: ThumbnailModerationRequest): Promise<ThumbnailSample> {
   "use step";
+  const isBase64 = entry.submissionMode === "base64";
+  // Vision REST wants raw base64; downloadImageAsBase64 returns a data URI.
+  const imageField = isBase64 ?
+      { content: (await downloadThumbnail(entry)).base64Data.replace(/^data:[^,]*,/, "") } :
+      { source: { imageUri: entry.url } };
   try {
     const apiKey = await getApiKeyFromEnv("google-vision-api", entry.credentials);
-
-    const imageField =
-      entry.isBase64 ?
-          { content: entry.image } :
-          { source: { imageUri: entry.image } };
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15_000);
@@ -1105,7 +1088,7 @@ async function moderateImageWithGoogleVision(entry: {
     if (perImage?.error) {
       throw googleVisionCallError(
         `Google Vision per-image error: ${perImage.error.code} ${perImage.error.message || "Unknown error"}`,
-        { call: "moderate_thumbnails", answered: true, rpcCode: providerCodeOf(perImage.error.code), inline: entry.isBase64 },
+        { call: "moderate_thumbnails", answered: true, rpcCode: providerCodeOf(perImage.error.code), inline: isBase64 },
       );
     }
 
@@ -1139,30 +1122,8 @@ async function requestGoogleVisionModeration(
   downloadOptions?: ImageDownloadOptions,
   credentials?: WorkflowCredentialsInput,
 ): Promise<ThumbnailSample[]> {
-  "use step";
-
-  const imageUrls = images.map(img => img.url);
-  const timeByUrl = new Map(images.map(img => [img.url, img.time]));
-
-  const targets =
-    submissionMode === "base64" ?
-        (await downloadImagesAsBase64(imageUrls, downloadOptions, maxConcurrent, THUMBNAIL_DOWNLOAD_ERRORS)).map(img => ({
-          url: img.url,
-          time: timeByUrl.get(img.url),
-          // Vision REST wants raw base64; downloadImagesAsBase64 returns a data URI.
-          image: img.base64Data.startsWith("data:") ? img.base64Data.split(",")[1] : img.base64Data,
-          isBase64: true,
-          credentials,
-        })) :
-        images.map(img => ({
-          url: img.url,
-          time: img.time,
-          image: img.url,
-          isBase64: false,
-          credentials,
-        }));
-
-  return processConcurrently(targets, moderateImageWithGoogleVision, maxConcurrent);
+  const requests = images.map(img => ({ ...img, submissionMode, downloadOptions, credentials }));
+  return processConcurrently(requests, moderateImageWithGoogleVision, maxConcurrent);
 }
 
 const MAX_MODERATION_ENDPOINT_INSET_SECONDS = 0.5;
