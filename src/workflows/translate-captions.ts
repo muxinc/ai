@@ -11,6 +11,7 @@ import {
   withContentPolicyAwareRetry,
 } from "../lib/content-policy-error.ts";
 import type { ModelCallContext } from "../lib/content-policy-error.ts";
+import { throwIfWorkflowControlFlow } from "../lib/error-guards.ts";
 import { getLanguageCodePair, getLanguageName } from "../lib/language-codes.ts";
 import type { LanguageCodePair, SupportedISO639_1 } from "../lib/language-codes.ts";
 import {
@@ -518,6 +519,10 @@ function collectSettledTranslationsOrRethrow(
   }
 
   if (failures.length > 0) {
+    // Workflow DevKit's control flow from any chunk's step wins over the other failures.
+    for (const failure of failures) {
+      throwIfWorkflowControlFlow(failure);
+    }
     const partialUsage = [...priorUsage, ...results.map(result => result.usage)];
     for (const failure of failures.slice(1)) {
       const usage = getErrorTokenUsage(failure);
