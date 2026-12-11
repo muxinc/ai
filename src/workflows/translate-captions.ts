@@ -1112,6 +1112,11 @@ async function translateChunkWithFallback({
   }
 }
 
+/**
+ * Runs in the workflow body, not a step, so each chunk is its own step: a long
+ * asset can't outlast one step's time limit, and a retry redoes one chunk
+ * instead of every chunk already translated.
+ */
 async function translateCaptionTrack({
   vttContent,
   assetDurationSeconds,
@@ -1135,8 +1140,6 @@ async function translateCaptionTrack({
   neverTranslate?: string[];
   providerOptions?: TranslationProviderOptions;
 }): Promise<TranslateStepResult> {
-  "use step";
-
   const chunkPlan = buildTranslationChunkRequests(vttContent, assetDurationSeconds, chunking);
   if (!chunkPlan) {
     return translateVttWithAI({
