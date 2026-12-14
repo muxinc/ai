@@ -68,6 +68,33 @@ See [`docs/SECURITY.md`](./SECURITY.md) for the full threat model and
 the complete list of options that are / are not safe to populate from
 untrusted input.
 
+## Quality guidelines for summaries
+
+Set `promptOverrides.qualityGuidelines` in `getSummaryAndTags()` to guide
+judgments that apply across the generated metadata, such as what evidence to
+emphasize or how to refer to a product. Use `description` for instructions
+specific to that field. A string replaces the default quality guidance, so
+include any preferences you still want the model to follow.
+
+The SDK validates the response shape separately. It expects string `title` and
+`description` fields and a `keywords` array of strings that it returns as
+`tags`. Enforce strict requirements such as approved terminology or Markdown
+formatting in your application.
+
+```ts
+import { getSummaryAndTags } from "@mux/ai/workflows";
+
+const guidanceByUseCase = {
+  productDemo: "Use approved product names when visible or spoken. Avoid unverified claims.",
+  trainingVideo: "Use plain language and emphasize the skill demonstrated over incidental details.",
+  helpCenter: "Preserve exact menu labels and error messages when they can be read or heard. Use plain text.",
+};
+
+const result = await getSummaryAndTags(assetId, {
+  promptOverrides: { qualityGuidelines: guidanceByUseCase.helpCenter },
+});
+```
+
 ## Presets: Common Override Patterns
 
 Here are ready-to-use override sets for common use cases. Copy and adapt these as starting points.
