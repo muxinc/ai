@@ -54,7 +54,7 @@ import {
 import { createLanguageModelFromConfig, resolveLanguageModelConfig } from "../lib/providers.ts";
 import type { ModelIdByProvider, SupportedProvider } from "../lib/providers.ts";
 import { getReasoningNoneProviderOptions } from "../lib/text-repair-capabilities.ts";
-import { rethrowWithTokenUsage } from "../lib/token-usage.ts";
+import { aggregateTokenUsage, rethrowWithTokenUsage } from "../lib/token-usage.ts";
 import { signingCredentialsMissingError } from "../lib/url-signing.ts";
 import {
   resolveMuxSigningContext,
@@ -247,6 +247,10 @@ const TONE_INSTRUCTIONS: Record<ToneType, string> = {
   professional: "Provide a professional, executive-level analysis suitable for business reporting.",
 };
 
+/** In the system prompt so it still applies when a caller overrides the title or description section. */
+const NON_EMPTY_METADATA_CONSTRAINT =
+  "Always write a non-empty title and description. If the content is unclear or doesn't match the requested topic, say so plainly instead of leaving a field blank";
+
 interface PromptConstraints {
   titleLength?: number;
   descriptionLength?: number;
@@ -360,6 +364,7 @@ function createVideoSystemPrompt(hasSceneContext: boolean): string {
       - ${NO_FABRICATION_CONSTRAINT}
       - ${METADATA_BOUNDARY_WARNING}
       - ${STRUCTURED_DATA_CONSTRAINT}
+      - ${NON_EMPTY_METADATA_CONSTRAINT}
       - Output only the JSON object; no markdown or extra text
       - When a <language> section is provided, all output text MUST be written in that language
     </constraints>
@@ -411,6 +416,7 @@ const AUDIO_ONLY_SYSTEM_PROMPT = promptDedent`
     - ${NO_FABRICATION_CONSTRAINT}
     - ${METADATA_BOUNDARY_WARNING}
     - ${STRUCTURED_DATA_CONSTRAINT}
+    - ${NON_EMPTY_METADATA_CONSTRAINT}
     - Focus entirely on audio/spoken content - there are no visual elements
     - Output only the JSON object; no markdown or extra text
     - When a <language> section is provided, all output text MUST be written in that language
@@ -625,6 +631,14 @@ async function analyzeAudioOnly(
   };
 }
 
+/** The schema accepts empty strings, so an empty title or description is the model's. */
+function findEmptyField({ title, description }: SummaryType): "title" | "description" | undefined {
+  if (!title.trim()) {
+    return "title";
+  }
+  return description.trim() ? undefined : "description";
+}
+
 function normalizeKeywords(keywords?: string[], limit: number = DEFAULT_SUMMARY_KEYWORD_LIMIT): string[] {
   if (!Array.isArray(keywords) || keywords.length === 0) {
     return [];
@@ -812,7 +826,7 @@ async function getSummaryAndTagsInternal(
   }
 
   const modelFacts: MuxAiErrorFacts = { call: "generate_summary", provider: modelConfig.provider, model: modelConfig.modelId, assetId };
-  const analysisResponse = await (isAudioOnly ?
+  const analyze = () => (isAudioOnly ?
       analyzeAudioOnly(
         modelConfig.provider,
         modelConfig.modelId,
@@ -831,19 +845,26 @@ async function getSummaryAndTagsInternal(
         workflowCredentials,
       )).catch((error: unknown) => wrapError(error, `Failed to analyze ${isAudioOnly ? "audio" : "video"} content with ${modelConfig.provider}`, modelFacts));
 
+  let analysisResponse = await analyze();
   collectedUsage.push(analysisResponse.usage);
 
-  // The schema accepts empty strings, so an empty title or description is the model's.
-  for (const field of ["title", "description"] as const) {
-    if (!analysisResponse.result[field]) {
-      throw new MuxAiError(`Failed to generate ${field} for asset ${assetId}.`, {
-        code: MUX_AI_ERROR_CODES.MODEL_OUTPUT_MISSING,
-        type: MUX_AI_ERROR_TYPES.PROCESSING_ERROR,
-        source: MUX_AI_ERROR_SOURCES.UPSTREAM,
-        dependency: MUX_AI_ERROR_DEPENDENCIES.AI_PROVIDER,
-        facts: { ...modelFacts, field },
-      });
-    }
+  // With reasoning off, the model sometimes leaves a field blank; a second call usually fills it.
+  if (findEmptyField(analysisResponse.result)) {
+    analysisResponse = await analyze();
+    collectedUsage.push(analysisResponse.usage);
+  }
+
+  const emptyField = findEmptyField(analysisResponse.result);
+  if (emptyField) {
+    throw new MuxAiError(`Failed to generate ${emptyField} for asset ${assetId} after a retry.`, {
+      code: MUX_AI_ERROR_CODES.MODEL_OUTPUT_MISSING,
+      type: MUX_AI_ERROR_TYPES.PROCESSING_ERROR,
+      source: MUX_AI_ERROR_SOURCES.UPSTREAM,
+      dependency: MUX_AI_ERROR_DEPENDENCIES.AI_PROVIDER,
+      facts: { ...modelFacts, field: emptyField },
+      transient: false,
+      retryable: true,
+    });
   }
 
   // Scrub model-generated free-text fields for signs of a system-prompt
@@ -881,7 +902,7 @@ async function getSummaryAndTagsInternal(
     tags: normalizeKeywords(scrubbedKeywords, tagCount ?? DEFAULT_SUMMARY_KEYWORD_LIMIT),
     storyboardUrl: imageUrl, // undefined for audio-only assets
     usage: {
-      ...analysisResponse.usage,
+      ...aggregateTokenUsage(collectedUsage),
       metadata: {
         assetDurationSeconds,
       },

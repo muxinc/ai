@@ -191,19 +191,60 @@ describe("getSummaryAndTags classified errors", () => {
     expect(error.facts).toMatchObject(modelFacts);
   });
 
-  it.each(["title", "description"] as const)("codes an empty %s as model_output_missing", async (field) => {
-    const output = { title: "A title", description: "A description", keywords: [], [field]: "" };
-    vi.mocked(generateText).mockResolvedValue({
-      finishReason: "stop",
-      output,
-      text: JSON.stringify(output),
-      usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
-    } as any);
+  describe("when the model leaves a field empty", () => {
+    const usage = { inputTokens: 10, outputTokens: 5, totalTokens: 15 };
+    const response = (fields: { title?: string; description?: string } = {}) => {
+      const output = { title: "A title", description: "A description", keywords: [], ...fields };
+      return { finishReason: "stop", output, text: JSON.stringify(output), usage } as any;
+    };
 
-    await expect(getSummaryAndTags("asset-123")).rejects.toMatchObject({
-      code: "model_output_missing",
-      dependency: "ai_provider",
-      facts: { ...modelFacts, field },
+    it.each([{ title: "" }, { description: "" }, { title: "  " }])("retries once and counts both calls' tokens: %j", async (fields) => {
+      vi.mocked(generateText).mockResolvedValueOnce(response(fields)).mockResolvedValueOnce(response());
+
+      const result = await getSummaryAndTags("asset-123");
+
+      expect(generateText).toHaveBeenCalledTimes(2);
+      expect(result).toMatchObject({
+        title: "A title",
+        description: "A description",
+        usage: { inputTokens: 20, outputTokens: 10, totalTokens: 30 },
+      });
     });
+
+    it.each(["title", "description"] as const)("codes a %s still empty after the retry as model_output_missing", async (field) => {
+      vi.mocked(generateText).mockResolvedValue(response({ [field]: "" }));
+
+      await expect(getSummaryAndTags("asset-123")).rejects.toMatchObject({
+        code: "model_output_missing",
+        dependency: "ai_provider",
+        transient: false,
+        retryable: true,
+        facts: { ...modelFacts, field },
+        usage: { inputTokens: 20, outputTokens: 10, totalTokens: 30 },
+      });
+      expect(generateText).toHaveBeenCalledTimes(2);
+    });
+
+    it("retries audio-only analysis too", async () => {
+      vi.mocked(isAudioOnlyAsset).mockReturnValue(true);
+      vi.mocked(generateText).mockResolvedValueOnce(response({ title: "" })).mockResolvedValueOnce(response());
+
+      await expect(getSummaryAndTags("asset-123")).resolves.toMatchObject({ title: "A title" });
+      expect(generateText).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("calls the model once when nothing is empty", async () => {
+    await getSummaryAndTags("asset-123");
+
+    expect(generateText).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])("asks for a non-empty title and description even when the title prompt is overridden (audio-only: %s)", async (audioOnly) => {
+    vi.mocked(isAudioOnlyAsset).mockReturnValue(audioOnly);
+
+    await getSummaryAndTags("asset-123", { promptOverrides: { title: "At most 32 characters." } });
+
+    expect(vi.mocked(generateText).mock.calls[0][0].system).toContain("Always write a non-empty title and description");
   });
 });
