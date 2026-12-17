@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.75.1](https://github.com/muxinc/ai/compare/v0.75.0...v0.75.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **summarization:** don't fail when the model leaves the title or description empty ([#377](https://github.com/muxinc/ai/issues/377)) ([cd2495a](https://github.com/muxinc/ai/commit/cd2495aefa7f4d360900c5f715f3e9b74b07eb68))
+* **translate-captions:** translate each chunk in its own step ([#373](https://github.com/muxinc/ai/issues/373)) ([214b150](https://github.com/muxinc/ai/commit/214b1502f52b812f8d4446351736ed6a999877b9))
+
 ## [0.75.0](https://github.com/muxinc/ai/compare/v0.74.0...v0.75.0) (2026-12-10)
 
 
