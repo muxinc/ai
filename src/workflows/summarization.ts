@@ -249,7 +249,7 @@ const TONE_INSTRUCTIONS: Record<ToneType, string> = {
 
 /** In the system prompt so it still applies when a caller overrides the title or description section. */
 const NON_EMPTY_METADATA_CONSTRAINT =
-  "Always write a non-empty title and description. If there is little to go on or the content doesn't match the requested topic, the title must still name what is actually seen or heard (like 'Blank screen', 'Empty room' or 'Background music', whichever is accurate), never what is absent, unclear or unknown; put any such caveat in the description";
+  "Always write a non-empty title and description. If there is little to go on or the content doesn't match the requested topic, the title must still name what is actually seen or heard (like 'Blank screen', 'Empty room' or 'Background music', whichever is accurate), never what is absent, unclear or unknown";
 
 interface PromptConstraints {
   titleLength?: number;
