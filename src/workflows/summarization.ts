@@ -542,7 +542,7 @@ async function analyzeVideo(
           userPrompt,
       },
     ],
-  }), undefined, context).catch((error: unknown) => {
+  }), undefined, { ...context, imageUrls: imageDataUrl ? [imageDataUrl] : undefined }).catch((error: unknown) => {
     throw modelStepError(error, "Summary generation model call failed", { ...context });
   });
 
