@@ -1,5 +1,3 @@
-import { sleep } from "workflow";
-
 import env from "../env.ts";
 import { getApiKeyFromEnv } from "../lib/client-factory.ts";
 import { elevenLabsFailureError, elevenLabsResponseFailure, elevenLabsSdkFailure } from "../lib/elevenlabs-errors.ts";
@@ -309,6 +307,26 @@ async function retrieveAsset(
   } catch (error) {
     throw muxVideoCallError("Failed to fetch the asset from Mux", "get_asset", error, { assetId });
   }
+}
+
+/**
+ * Lazily delegates to `workflow`'s durable `sleep` when the optional `workflow`
+ * peer dependency is installed, falling back to `setTimeout` when it is absent.
+ */
+async function sleep(ms: number): Promise<void> {
+  try {
+    const workflowModule = await import("workflow");
+    if (typeof workflowModule.sleep === "function") {
+      await workflowModule.sleep(ms);
+      return;
+    }
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    if (code !== "ERR_MODULE_NOT_FOUND" && code !== "MODULE_NOT_FOUND") {
+      throw error;
+    }
+  }
+  await new Promise<void>(resolve => setTimeout(resolve, ms));
 }
 
 // Orchestration-level (not a step): the poll loop must call the durable `sleep`,
