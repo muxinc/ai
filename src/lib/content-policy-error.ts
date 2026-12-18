@@ -357,8 +357,11 @@ interface ImageDownloadFailure {
   refused: boolean;
 }
 
-/** Mux's default delivery hosts. A custom playback domain isn't known here, so its URLs read as another host's. */
-const MUX_MEDIA_HOSTS: ReadonlySet<string> = new Set(["image.mux.com", "stream.mux.com"]);
+/**
+ * Mux's default delivery hosts, and the host of the shot previews in its shots manifest. A custom
+ * playback domain isn't known here, so its URLs read as another host's.
+ */
+const MUX_MEDIA_HOSTS: ReadonlySet<string> = new Set(["image.mux.com", "stream.mux.com", "artifacts.mux.com"]);
 
 /**
  * The AI SDK's failure to download a URL in the prompt (`DownloadError`), read from its

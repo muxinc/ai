@@ -655,6 +655,12 @@ describe("classifyModelCallError image fetches by the provider", () => {
     expect(classifyModelCallError(fetchFailure(404, { provider: "google" }), google)).toMatchObject({ code: "asset_resource_not_found", source: "asset" });
   });
 
+  it("counts shot previews from Mux's shots manifest as Mux's", () => {
+    const withShots = { ...openAI, imageUrls: [storyboardUrl, "https://artifacts.mux.com/a/x/shot_0.webp"] };
+
+    expect(classifyModelCallError(fetchFailure(404), withShots)).toMatchObject({ code: "asset_resource_not_found", source: "asset" });
+  });
+
   it("reads one revived across a step boundary by its name", () => {
     const original = fetchFailure(404);
     const revived = Object.assign(new Error(original.message), { name: "AI_APICallError", statusCode: 400, responseBody: original.responseBody });
