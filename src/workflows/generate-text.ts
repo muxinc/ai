@@ -932,7 +932,7 @@ async function extractBriefWithModel(args: {
           ],
         },
       ],
-    }), undefined, context).catch((error: unknown) => {
+    }), undefined, { ...context, imageUrls: args.imageUrls }).catch((error: unknown) => {
       throw modelStepError(error, "Editorial brief model call failed", { ...context });
     });
 

@@ -594,7 +594,7 @@ async function generateInsightsWithAI(
         ],
       },
     ],
-  }), undefined, context).catch((error: unknown) => {
+  }), undefined, { ...context, imageUrls }).catch((error: unknown) => {
     throw modelStepError(error, "Engagement insights model call failed", { ...context });
   });
   // Missing output is raised here as `model_output_missing`, step-retried like every workflow's.

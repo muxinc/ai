@@ -625,6 +625,73 @@ describe("classifyModelCallError image fetches", () => {
   });
 });
 
+describe("classifyModelCallError image fetches by the provider", () => {
+  const storyboardUrl = "https://image.mux.com/abc/storyboard.png?width=640&token=SECRET_JWT";
+  const openAI = { call: "generate_summary", provider: "openai", model: "gpt-test", imageUrls: [storyboardUrl] };
+  const google = { call: "generate_summary", provider: "google", model: "gemini-2.5-flash", imageUrls: [storyboardUrl] };
+
+  function fetchFailure(upstreamStatus: number, { provider = "openai" }: { provider?: "openai" | "google" } = {}) {
+    const message = `Error while downloading file. Upstream status code: ${upstreamStatus}.`;
+    return new APICallError({
+      message,
+      url: provider === "openai" ? "https://api.openai.com/v1/responses" : "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+      requestBodyValues: { input: [{ type: "input_image", image_url: storyboardUrl }] },
+      statusCode: 400,
+      responseBody: JSON.stringify(provider === "openai" ?
+          { error: { message, type: "invalid_request_error", code: "invalid_value" } } :
+          { error: { code: 400, message, status: "INVALID_ARGUMENT" } }),
+    });
+  }
+
+  it("codes the provider's failed fetch of a Mux image as a Mux media fetch, by the image host's status", () => {
+    expect(classifyModelCallError(fetchFailure(404), openAI)).toMatchObject({
+      code: "asset_resource_not_found",
+      source: "asset",
+      transient: false,
+      retryable: false,
+      facts: { call: "generate_summary", provider: "openai", model: "gpt-test", status: 404, imageFetch: true },
+    });
+    expect(classifyModelCallError(fetchFailure(503), openAI)).toMatchObject({ code: "dependency_server_error", dependency: "mux_video", transient: true });
+    expect(classifyModelCallError(fetchFailure(404, { provider: "google" }), google)).toMatchObject({ code: "asset_resource_not_found", source: "asset" });
+  });
+
+  it("reads one revived across a step boundary by its name", () => {
+    const original = fetchFailure(404);
+    const revived = Object.assign(new Error(original.message), { name: "AI_APICallError", statusCode: 400, responseBody: original.responseBody });
+
+    expect(classifyModelCallError(revived, openAI)).toMatchObject({ code: "asset_resource_not_found", source: "asset" });
+  });
+
+  it("doesn't blame Mux or the asset when the prompt's images aren't all on Mux's hosts, or aren't known", () => {
+    const mixed = { ...openAI, imageUrls: [storyboardUrl, "https://bucket.example.com/frame.jpg"] };
+    const { imageUrls: _, ...unknown } = openAI;
+
+    expect(classifyModelCallError(fetchFailure(404), mixed)).toMatchObject({ code: "model_call_unclassified", source: "internal", facts: { imageFetch: true, status: 404 } });
+    expect(classifyModelCallError(fetchFailure(404), unknown)).toMatchObject({ code: "model_call_unclassified", source: "internal", facts: { imageFetch: true, status: 404 } });
+  });
+
+  it("leaves the provider's other 400s to its own rules", () => {
+    const other = new APICallError({
+      message: "Invalid value for 'temperature'.",
+      url: "https://api.openai.com/v1/responses",
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify({ error: { message: "Invalid value for 'temperature'.", type: "invalid_request_error", code: "invalid_value" } }),
+    });
+
+    expect(classifyModelCallError(other, openAI)).toMatchObject({ code: "dependency_request_rejected", dependency: "ai_provider" });
+  });
+
+  it("keeps the prompt's image URLs out of the message, facts, causes, the serialized record and the public view", () => {
+    const error = modelCallError(fetchFailure(404), openAI);
+
+    for (const text of [error.message, JSON.stringify(error.facts), JSON.stringify(error.causes), JSON.stringify(serializeClassification(error)), JSON.stringify(toPublicError(error))]) {
+      expect(text).not.toContain("SECRET_JWT");
+      expect(text).not.toContain("image.mux.com");
+    }
+  });
+});
+
 describe("classifyModelCallError timeouts", () => {
   it("codes our own abortSignal deadline as the provider timing out, step-retried as before", () => {
     const timeout = new DOMException("The operation was aborted due to timeout", "TimeoutError");

@@ -110,6 +110,13 @@ export interface ModelCallContext {
   model?: string;
 }
 
+/**
+ * A model call's context, with the image URLs in its prompt that the provider fetches itself:
+ * when the provider reports that it couldn't fetch one, they say whose image it was. Kept apart
+ * from {@link ModelCallContext}, which is spread into facts, since the URLs may be signed.
+ */
+export type ModelCallImageContext = ModelCallContext & { imageUrls?: readonly string[] };
+
 function modelCallFacts(context: ModelCallContext): MuxAiErrorFacts {
   return { call: context.call, provider: context.provider, ...(context.model && { model: context.model }) };
 }
@@ -191,7 +198,7 @@ async function normalizeContentPolicyErrors<T>(operation: () => Promise<T>, cont
 export async function withContentPolicyAwareRetry<T>(
   operation: () => Promise<T>,
   retryOptions: RetryOptions | undefined,
-  context: ModelCallContext,
+  context: ModelCallImageContext,
 ): Promise<T> {
   const retriedUsage: TokenUsage[] = [];
   try {
@@ -300,7 +307,7 @@ function findProviderCallError(error: unknown): APICallError | undefined {
  * - A provider API failure: only for providers with their own classifier, since each
  *   provider means different things by the same status. Today that's Google and OpenAI.
  */
-export function classifyModelCallError(error: unknown, context: ModelCallContext): MuxAiError | undefined {
+export function classifyModelCallError(error: unknown, context: ModelCallImageContext): MuxAiError | undefined {
   if (MuxAiError.is(error)) {
     return undefined;
   }
@@ -319,7 +326,7 @@ export function classifyModelCallError(error: unknown, context: ModelCallContext
       cause: error,
     }), getErrorTokenUsage(error));
   }
-  const download = imageDownloadFailure(last);
+  const download = imageDownloadFailure(last) ?? providerImageFetchFailure(last, context);
   if (download) {
     return withUsage(imageDownloadError(download, context, error), getErrorTokenUsage(error));
   }
@@ -358,24 +365,54 @@ const MUX_MEDIA_HOSTS: ReadonlySet<string> = new Set(["image.mux.com", "stream.m
  * status and cause. Matched by name too, since a copy revived across a step boundary fails
  * `isInstance`.
  */
+function isMuxMediaUrl(url: unknown): boolean {
+  try {
+    return typeof url === "string" && MUX_MEDIA_HOSTS.has(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
 function imageDownloadFailure(error: unknown): ImageDownloadFailure | undefined {
   if (!DownloadError.isInstance(error) && !(error instanceof Error && error.name === "AI_DownloadError")) {
     return undefined;
   }
   const { statusCode, url, cause } = error as { statusCode?: unknown; url?: unknown; cause?: unknown };
   const status = typeof statusCode === "number" ? statusCode : undefined;
-  let host: string | undefined;
-  try {
-    host = typeof url === "string" ? new URL(url).hostname : undefined;
-  } catch {
-    host = undefined;
-  }
   const causeName = typeof cause === "object" && cause !== null ? (cause as { name?: unknown }).name : undefined;
   return {
-    mux: host !== undefined && MUX_MEDIA_HOSTS.has(host),
+    mux: isMuxMediaUrl(url),
     status,
     timedOut: status === undefined && (causeName === "TimeoutError" || causeName === "AbortError"),
     refused: status === undefined && cause === undefined,
+  };
+}
+
+/** OpenAI's and Gemini's 400 when they couldn't fetch an image URL in the prompt, with the image host's status. */
+const PROVIDER_IMAGE_FETCH_FAILURE = /Error while downloading file\. Upstream status code: (\d{3})\b/;
+
+/**
+ * The provider's own failed fetch of an image URL in the prompt. It doesn't say which URL, so
+ * it's Mux's only when every image URL the call sent is on Mux's delivery hosts. Matched by
+ * name too, since a copy revived across a step boundary fails `isInstance`.
+ */
+function providerImageFetchFailure(error: unknown, context: ModelCallImageContext): ImageDownloadFailure | undefined {
+  if (!APICallError.isInstance(error) && !(error instanceof Error && error.name === "AI_APICallError")) {
+    return undefined;
+  }
+  const { message, responseBody } = error as { message?: unknown; responseBody?: unknown };
+  const match = [message, responseBody]
+    .map(text => typeof text === "string" ? PROVIDER_IMAGE_FETCH_FAILURE.exec(text) : null)
+    .find(Boolean);
+  if (!match) {
+    return undefined;
+  }
+  const imageUrls = context.imageUrls ?? [];
+  return {
+    mux: imageUrls.length > 0 && imageUrls.every(isMuxMediaUrl),
+    status: Number(match[1]),
+    timedOut: false,
+    refused: false,
   };
 }
 
@@ -724,8 +761,10 @@ export function canonicalModelProvider(provider: string): string {
  *   `model_output_invalid`
  * - a provider failure is coded by that provider's rules (e.g. a spent quota vs. a rate
  *   limit), else by its HTTP status (a provider without rules of its own included)
- * - an image URL in the prompt that couldn't be fetched is a Mux media fetch on Mux's
- *   delivery hosts (coded by status), else `model_call_unclassified` with `imageFetch`
+ * - an image URL in the prompt that couldn't be fetched, by the AI SDK or by the provider, is a
+ *   Mux media fetch on Mux's delivery hosts (coded by status), else `model_call_unclassified`
+ *   with `imageFetch`. The provider doesn't say which URL failed, so pass the prompt's image URLs
+ *   as `imageUrls` for its failure to be read as Mux's.
  * - anything else is `model_call_unclassified`, an `internal` failure.
  *
  * The result always carries the call's `call`, `provider` and `model` facts, and its token
@@ -736,9 +775,10 @@ export function canonicalModelProvider(provider: string): string {
  * @param callContext - The call's name and the provider and model it used. `provider` is the SDK's
  *   provider name ("google", "openai", "anthropic"), or the AI SDK model's own `provider` id
  *   ("google.generative-ai", "openai.chat"). Only Google and OpenAI have rules of their own.
+ *   `imageUrls`, optional, are the image URLs the prompt passed to the provider by URL.
  * @param message - The error's internal message (defaults to `<call> failed`).
  */
-export function modelCallError(error: unknown, callContext: ModelCallContext, message = `${callContext.call} failed`): MuxAiError {
+export function modelCallError(error: unknown, callContext: ModelCallImageContext, message = `${callContext.call} failed`): MuxAiError {
   const context = { ...callContext, provider: canonicalModelProvider(callContext.provider) };
   let normalized = error;
   try {
