@@ -25,8 +25,6 @@ npm install @mux/ai workflow
 
 The example below imports `@mux/ai/workflows`. Both that entry point and `@mux/ai` load `workflow` at import time, even when you call a function directly. Since `workflow` is an optional peer, your package manager may skip it unless you install it explicitly.
 
-The `@mux/ai/primitives` entry point can load without `workflow`.
-
 ### Configure
 
 Add your credentials to a `.env` file (we support [dotenv](https://www.npmjs.com/package/dotenv)):
