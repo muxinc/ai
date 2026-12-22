@@ -1,0 +1,39 @@
+name: Bug report
+description: Report a reproducible problem with @mux/ai.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search [existing issues](https://github.com/muxinc/ai/issues) first.
+        Report security vulnerabilities [privately to Mux](https://www.mux.com/security).
+        Remove credentials, signed URLs and private media from examples and logs.
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened?
+      description: Which workflow or function did you call? Describe what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include a minimal code example if possible. Mention the provider and model if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: |
+        @mux/ai version
+        Node.js version
+        Operating system
+    validations:
+      required: true
+  - type: textarea
+    id: errors
+    attributes:
+      label: Error messages or stack trace
+      description: Include the error code if available. Remove sensitive details before posting.
+      render: text
