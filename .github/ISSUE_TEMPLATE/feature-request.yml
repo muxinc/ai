@@ -1,0 +1,30 @@
+name: Feature request
+description: Suggest a new primitive, workflow or improvement to @mux/ai.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search [existing issues](https://github.com/muxinc/ai/issues) first.
+        Leave out credentials, signed URLs and private media.
+  - type: textarea
+    id: use-case
+    attributes:
+      label: What are you trying to do?
+      description: Describe the problem and where the current API falls short.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How should it work?
+      description: Show how you would use the proposed API or describe the result you want.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: What have you tried, and what limitations did you encounter?
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Link related issues, examples or documentation that would help explain the request.
