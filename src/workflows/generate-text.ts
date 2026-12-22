@@ -26,7 +26,6 @@ import {
   getVideoTrackDurationSecondsFromAsset,
   isAudioOnlyAsset,
 } from "../lib/mux-assets.ts";
-import { getMuxMediaOrigins } from "../lib/mux-url.ts";
 import { createSafetyReporter, detectUnexpectedKeysFromRawText } from "../lib/output-safety.ts";
 import type { SafetyReport, SafetyReporter } from "../lib/output-safety.ts";
 import { createTranscriptSection, renderSection } from "../lib/prompt-builder.ts";
@@ -933,7 +932,7 @@ async function extractBriefWithModel(args: {
           ],
         },
       ],
-    }), undefined, { ...context, imageUrls: args.imageUrls, muxOrigins: () => getMuxMediaOrigins(args.credentials) }).catch((error: unknown) => {
+    }), undefined, { ...context, muxImages: true }).catch((error: unknown) => {
       throw modelStepError(error, "Editorial brief model call failed", { ...context });
     });
 

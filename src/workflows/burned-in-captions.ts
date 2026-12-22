@@ -17,7 +17,6 @@ import {
   getPlaybackIdForAsset,
   getVideoTrackDurationSecondsFromAsset,
 } from "../lib/mux-assets.ts";
-import { getMuxMediaOrigins } from "../lib/mux-url.ts";
 import { createSafetyReporter, detectUnexpectedKeysFromRawText } from "../lib/output-safety.ts";
 import type { SafetyReport } from "../lib/output-safety.ts";
 import type { PromptOverrides } from "../lib/prompt-builder.ts";
@@ -307,7 +306,7 @@ async function analyzeStoryboard({
         ],
       },
     ],
-  }), undefined, { ...context, imageUrls: [imageDataUrl], muxOrigins: () => getMuxMediaOrigins(credentials) }).catch((error: unknown) => {
+  }), undefined, { ...context, muxImages: true }).catch((error: unknown) => {
     throw modelStepError(error, "Burned-in captions model call failed", { ...context });
   });
   // Throws model_output_missing when there is no output.

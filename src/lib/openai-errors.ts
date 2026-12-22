@@ -37,6 +37,23 @@ export function isOpenAIUrlDownloadTimeoutMessage(message: string): boolean {
 
 const OpenAIErrorMessageSchema = z.object({ error: z.object({ message: z.string() }) });
 
+/** OpenAI's 400 when it couldn't fetch an input URL, with the URL host's status: "Error while downloading file. Upstream status code: 404." */
+const OPENAI_URL_DOWNLOAD_FAILED = /Error while downloading file\. Upstream status code: (\d{3})\b/;
+
+/** The URL host's status when an OpenAI error body is its failed download of an input URL, answered as a 400. */
+export function openAIUrlDownloadStatus(status: number | undefined, responseBody: string | undefined): number | undefined {
+  if (status !== 400 || !responseBody) {
+    return undefined;
+  }
+  try {
+    const parsed = OpenAIErrorMessageSchema.safeParse(JSON.parse(responseBody));
+    const match = parsed.success ? OPENAI_URL_DOWNLOAD_FAILED.exec(parsed.data.error.message) : null;
+    return match ? Number(match[1]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Whether an OpenAI error body is its URL download timeout, answered as a 400. */
 export function isOpenAIUrlDownloadTimeout(status: number | undefined, responseBody: string | undefined): boolean {
   if (status !== 400 || !responseBody) {

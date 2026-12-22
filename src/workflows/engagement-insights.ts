@@ -23,7 +23,7 @@ import {
   getPlaybackIdForAsset,
   isAudioOnlyAsset,
 } from "../lib/mux-assets.ts";
-import { getMuxMediaOrigins, getMuxThumbnailBaseUrl } from "../lib/mux-url.ts";
+import { getMuxThumbnailBaseUrl } from "../lib/mux-url.ts";
 import { createSafetyReporter, detectUnexpectedKeys, detectUnexpectedKeysFromRawText } from "../lib/output-safety.ts";
 import type { SafetyReport } from "../lib/output-safety.ts";
 import { createPromptBuilder } from "../lib/prompt-builder.ts";
@@ -594,7 +594,7 @@ async function generateInsightsWithAI(
         ],
       },
     ],
-  }), undefined, { ...context, imageUrls, muxOrigins: () => getMuxMediaOrigins(credentials) }).catch((error: unknown) => {
+  }), undefined, { ...context, muxImages: true }).catch((error: unknown) => {
     throw modelStepError(error, "Engagement insights model call failed", { ...context });
   });
   // Missing output is raised here as `model_output_missing`, step-retried like every workflow's.

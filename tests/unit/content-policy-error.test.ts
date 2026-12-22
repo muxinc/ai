@@ -1,6 +1,6 @@
 import { APICallError, DownloadError, generateText, NoObjectGeneratedError, Output, RetryError } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import {
@@ -599,10 +599,6 @@ describe("classifyModelCallError image fetches", () => {
     });
   });
 
-  it("counts a shot preview from Mux's shots manifest as Mux's", () => {
-    expect(classifyModelCallError(downloadError(404, { url: "https://artifacts.mux.com/a/x/shot_0.webp" }), context)).toMatchObject({ code: "asset_resource_not_found", source: "asset" });
-  });
-
   it("doesn't blame Mux or the asset for another host's image", () => {
     const own = downloadError(403, { url: "https://bucket.example.com/frame.jpg" });
 
@@ -629,116 +625,41 @@ describe("classifyModelCallError image fetches", () => {
   });
 });
 
-describe("classifyModelCallError image fetches by the provider", () => {
-  const storyboardUrl = "https://image.mux.com/abc/storyboard.png?width=640&token=SECRET_JWT";
-  const openAI = { call: "generate_summary", provider: "openai", model: "gpt-test", imageUrls: [storyboardUrl] };
-  const google = { call: "generate_summary", provider: "google", model: "gemini-2.5-flash", imageUrls: [storyboardUrl] };
+describe("classifyModelCallError image fetches by OpenAI", () => {
+  const storyboardUrl = "https://image.staging.mux.com/abc/storyboard.png?width=640&token=SECRET_JWT";
+  const context = { call: "generate_summary", provider: "openai", model: "gpt-test" };
+  const muxContext = { ...context, muxImages: true };
 
-  function fetchFailure(upstreamStatus: number, { provider = "openai", statusCode = 400, bodyOnly = false }: { provider?: "openai" | "google"; statusCode?: number; bodyOnly?: boolean } = {}) {
+  function fetchFailure(upstreamStatus: number, statusCode = 400) {
     const message = `Error while downloading file. Upstream status code: ${upstreamStatus}.`;
     return new APICallError({
-      message: bodyOnly ? "Bad Request" : message,
-      url: provider === "openai" ? "https://api.openai.com/v1/responses" : "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+      message,
+      url: "https://api.openai.com/v1/responses",
       requestBodyValues: { input: [{ type: "input_image", image_url: storyboardUrl }] },
       statusCode,
-      responseBody: JSON.stringify(provider === "openai" ?
-          { error: { message, type: "invalid_request_error", code: "invalid_value" } } :
-          { error: { code: 400, message, status: "INVALID_ARGUMENT" } }),
+      responseBody: JSON.stringify({ error: { message, type: "invalid_request_error", code: "invalid_value" } }),
     });
   }
 
-  it("codes the provider's failed fetch of a Mux image as a Mux media fetch, by the image host's status", () => {
-    expect(classifyModelCallError(fetchFailure(404), openAI)).toMatchObject({
+  it("codes OpenAI's failed fetch of the call's Mux images as a Mux media fetch, by the image host's status", () => {
+    expect(classifyModelCallError(fetchFailure(404), muxContext)).toMatchObject({
       code: "asset_resource_not_found",
       source: "asset",
       transient: false,
-      retryable: false,
       facts: { call: "generate_summary", provider: "openai", model: "gpt-test", status: 404, imageFetch: true },
     });
-    expect(classifyModelCallError(fetchFailure(503), openAI)).toMatchObject({ code: "dependency_server_error", dependency: "mux_video", transient: true });
-    expect(classifyModelCallError(fetchFailure(404, { provider: "google" }), google)).toMatchObject({ code: "asset_resource_not_found", source: "asset" });
+    expect(classifyModelCallError(fetchFailure(429), muxContext)).toMatchObject({ code: "dependency_rate_limited", dependency: "mux_video", transient: true });
+    expect(classifyModelCallError(fetchFailure(503), muxContext)).toMatchObject({ code: "dependency_server_error", dependency: "mux_video", transient: true });
   });
 
-  it("retries a rate limit on a Mux image, and reads a match in the response body alone", () => {
-    expect(classifyModelCallError(fetchFailure(429), openAI)).toMatchObject({ code: "dependency_rate_limited", dependency: "mux_video", transient: true, retryable: true });
-    expect(classifyModelCallError(fetchFailure(404, { bodyOnly: true }), openAI)).toMatchObject({ code: "asset_resource_not_found", source: "asset" });
+  it("doesn't blame Mux or the asset, or retry, when the call doesn't say its images are Mux's", () => {
+    expect(classifyModelCallError(fetchFailure(404), context)).toMatchObject({ code: "model_call_unclassified", source: "internal", facts: { imageFetch: true, status: 404 } });
+    expect(classifyModelCallError(fetchFailure(503), context)).toMatchObject({ code: "model_call_unclassified", transient: false });
   });
 
-  it("counts a custom playback domain's images as Mux's when its origins are passed", () => {
-    const stagingUrl = "https://image.staging.mux.com/abc/storyboard.png?width=640";
-    const staging = { ...openAI, imageUrls: [stagingUrl] };
-    const muxOrigins = ["https://image.staging.mux.com", "https://stream.staging.mux.com"];
-
-    expect(classifyModelCallError(fetchFailure(404), staging)).toMatchObject({ code: "model_call_unclassified", source: "internal" });
-    expect(classifyModelCallError(fetchFailure(404), { ...staging, muxOrigins })).toMatchObject({ code: "asset_resource_not_found", source: "asset" });
-    const download = new DownloadError({ url: stagingUrl, statusCode: 404, statusText: "Not Found" });
-    expect(classifyModelCallError(download, { ...openAI, muxOrigins })).toMatchObject({ code: "asset_resource_not_found", source: "asset" });
-  });
-
-  it("reads the answer only as OpenAI's or Gemini's 400", () => {
-    expect(classifyModelCallError(fetchFailure(404, { statusCode: 500 }), openAI)).not.toMatchObject({ facts: { imageFetch: true } });
-    expect(classifyModelCallError(fetchFailure(404), { ...openAI, provider: "anthropic" })).toBeUndefined();
-  });
-
-  it("counts shot previews from Mux's shots manifest as Mux's", () => {
-    const withShots = { ...openAI, imageUrls: [storyboardUrl, "https://artifacts.mux.com/a/x/shot_0.webp"] };
-
-    expect(classifyModelCallError(fetchFailure(404), withShots)).toMatchObject({ code: "asset_resource_not_found", source: "asset" });
-  });
-
-  it("reads one revived across a step boundary by its name", () => {
-    const original = fetchFailure(404);
-    const revived = Object.assign(new Error(original.message), { name: "AI_APICallError", statusCode: 400, responseBody: original.responseBody });
-
-    expect(classifyModelCallError(revived, openAI)).toMatchObject({ code: "asset_resource_not_found", source: "asset" });
-  });
-
-  it("doesn't blame Mux or the asset, or retry, when the prompt's images aren't all on Mux's hosts, or aren't known", () => {
-    const mixed = { ...openAI, imageUrls: [storyboardUrl, "https://bucket.example.com/frame.jpg"] };
-    const { imageUrls: _, ...unknown } = openAI;
-    const none = { ...openAI, imageUrls: [] };
-
-    for (const context of [mixed, unknown, none]) {
-      expect(classifyModelCallError(fetchFailure(404), context)).toMatchObject({ code: "model_call_unclassified", source: "internal", facts: { imageFetch: true, status: 404 } });
-    }
-    for (const status of [429, 503]) {
-      expect(classifyModelCallError(fetchFailure(status), mixed)).toMatchObject({ code: "model_call_unclassified", transient: false });
-    }
-  });
-
-  it("resolves the call's Mux origins only once the call has failed, and leaves them out if that fails", async () => {
-    const staging = { ...openAI, imageUrls: ["https://image.staging.mux.com/abc/storyboard.png"] };
-    const fail = async () => {
-      throw fetchFailure(404);
-    };
-
-    await expect(withContentPolicyAwareRetry(fail, { maxRetries: 0 }, { ...staging, muxOrigins: async () => ["https://image.staging.mux.com"] }))
-      .rejects
-      .toMatchObject({ code: "asset_resource_not_found", source: "asset" });
-    await expect(withContentPolicyAwareRetry(fail, { maxRetries: 0 }, { ...staging, muxOrigins: async () => Promise.reject(new TypeError("no credentials")) }))
-      .rejects
-      .toMatchObject({ code: "model_call_unclassified", source: "internal" });
-  });
-
-  it("doesn't resolve the call's Mux origins when it sent no images", async () => {
-    const muxOrigins = vi.fn(async () => ["https://image.mux.com"]);
-    const fail = async () => {
-      throw fetchFailure(429);
-    };
-
-    await expect(withContentPolicyAwareRetry(fail, { maxRetries: 0 }, { ...openAI, imageUrls: [], muxOrigins })).rejects.toBeDefined();
-    expect(muxOrigins).not.toHaveBeenCalled();
-  });
-
-  it("keeps the prompt's images through modelCallError", () => {
-    expect(modelCallError(fetchFailure(404), openAI)).toMatchObject({
-      code: "asset_resource_not_found",
-      source: "asset",
-      facts: { call: "generate_summary", provider: "openai", model: "gpt-test", status: 404, imageFetch: true },
-    });
-  });
-
-  it("leaves the provider's other 400s to its own rules", () => {
+  it("reads only OpenAI's 400, and leaves its other 400s to its own rules", () => {
+    expect(classifyModelCallError(fetchFailure(404, 500), muxContext)).not.toMatchObject({ facts: { imageFetch: true } });
+    expect(classifyModelCallError(fetchFailure(404), { ...muxContext, provider: "google" })).not.toMatchObject({ facts: { imageFetch: true } });
     const other = new APICallError({
       message: "Invalid value for 'temperature'.",
       url: "https://api.openai.com/v1/responses",
@@ -746,16 +667,22 @@ describe("classifyModelCallError image fetches by the provider", () => {
       statusCode: 400,
       responseBody: JSON.stringify({ error: { message: "Invalid value for 'temperature'.", type: "invalid_request_error", code: "invalid_value" } }),
     });
-
-    expect(classifyModelCallError(other, openAI)).toMatchObject({ code: "dependency_request_rejected", dependency: "ai_provider" });
+    expect(classifyModelCallError(other, muxContext)).toMatchObject({ code: "dependency_request_rejected", dependency: "ai_provider" });
   });
 
-  it("keeps the prompt's image URLs out of the message, facts, causes, the serialized record and the public view", () => {
-    const error = modelCallError(fetchFailure(404), openAI);
+  it("counts the AI SDK's failed download as Mux's on a custom playback domain when the call says so", () => {
+    const download = new DownloadError({ url: storyboardUrl, statusCode: 404, statusText: "Not Found" });
 
+    expect(classifyModelCallError(download, context)).toMatchObject({ code: "model_call_unclassified", source: "internal" });
+    expect(classifyModelCallError(download, muxContext)).toMatchObject({ code: "asset_resource_not_found", source: "asset" });
+  });
+
+  it("keeps muxImages through modelCallError, and the image URL out of the record", () => {
+    const error = modelCallError(fetchFailure(404), muxContext);
+
+    expect(error).toMatchObject({ code: "asset_resource_not_found", source: "asset" });
     for (const text of [error.message, JSON.stringify(error.facts), JSON.stringify(error.causes), JSON.stringify(serializeClassification(error)), JSON.stringify(toPublicError(error))]) {
       expect(text).not.toContain("SECRET_JWT");
-      expect(text).not.toContain("image.mux.com");
     }
   });
 });

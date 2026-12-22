@@ -2,7 +2,7 @@ import { APICallError } from "ai";
 import { describe, expect, it } from "vitest";
 
 import { modelStepError } from "../../src/lib/content-policy-error";
-import { openAICallError, openAIFetchError, parseOpenAIErrorBody } from "../../src/lib/openai-errors";
+import { openAICallError, openAIFetchError, openAIUrlDownloadStatus, parseOpenAIErrorBody } from "../../src/lib/openai-errors";
 
 // Bodies shaped as OpenAI's error codes guide shows them: { error: { message, type, param, code } }.
 function openAIError(statusCode: number | undefined, error?: { code?: string | null; type?: string }) {
@@ -179,5 +179,20 @@ describe("openAIFetchError", () => {
 
   it("codes no response as transient", () => {
     expect(openAIFetchError("x", { call: "c" })).toMatchObject({ code: "dependency_no_response", transient: true });
+  });
+});
+
+describe("openAIUrlDownloadStatus", () => {
+  const body = (message: string) => JSON.stringify({ error: { message, type: "invalid_request_error", code: "invalid_value" } });
+
+  it("gives the URL host's status from OpenAI's failed-download 400", () => {
+    expect(openAIUrlDownloadStatus(400, body("Error while downloading file. Upstream status code: 404."))).toBe(404);
+  });
+
+  it("ignores another status, another message and a body that isn't OpenAI's", () => {
+    expect(openAIUrlDownloadStatus(500, body("Error while downloading file. Upstream status code: 404."))).toBeUndefined();
+    expect(openAIUrlDownloadStatus(400, body("Invalid value for 'temperature'."))).toBeUndefined();
+    expect(openAIUrlDownloadStatus(400, "not json")).toBeUndefined();
+    expect(openAIUrlDownloadStatus(400, undefined)).toBeUndefined();
   });
 });
