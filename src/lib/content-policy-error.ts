@@ -8,7 +8,7 @@ import { googleCallError } from "./google-errors.ts";
 import type { MuxAiErrorFacts } from "./mux-ai-error.ts";
 import { internalError, MUX_AI_ERROR_CODES, MUX_AI_ERROR_DEPENDENCIES, MUX_AI_ERROR_SOURCES, MUX_AI_ERROR_TYPES, MuxAiError } from "./mux-ai-error.ts";
 import { muxVideoError } from "./mux-video-errors.ts";
-import { openAICallError } from "./openai-errors.ts";
+import { openAICallError, openAIUrlDownloadStatus } from "./openai-errors.ts";
 import { withRetry } from "./retry.ts";
 import type { RetryOptions } from "./retry.ts";
 import { aggregateTokenUsage, getErrorTokenUsage, rethrowWithTokenUsage } from "./token-usage.ts";
@@ -108,6 +108,12 @@ export interface ModelCallContext {
   call: string;
   provider: string;
   model?: string;
+  /**
+   * Every image URL in the prompt is the asset's media from Mux's delivery (a storyboard,
+   * thumbnail or shot preview), on any playback domain, so a failed fetch of one is a failed Mux
+   * media fetch.
+   */
+  muxImages?: boolean;
 }
 
 function modelCallFacts(context: ModelCallContext): MuxAiErrorFacts {
@@ -319,7 +325,7 @@ export function classifyModelCallError(error: unknown, context: ModelCallContext
       cause: error,
     }), getErrorTokenUsage(error));
   }
-  const download = imageDownloadFailure(last);
+  const download = imageDownloadFailure(last, context) ?? providerImageFetchFailure(error, context);
   if (download) {
     return withUsage(imageDownloadError(download, context, error), getErrorTokenUsage(error));
   }
@@ -358,7 +364,7 @@ const MUX_MEDIA_HOSTS: ReadonlySet<string> = new Set(["image.mux.com", "stream.m
  * status and cause. Matched by name too, since a copy revived across a step boundary fails
  * `isInstance`.
  */
-function imageDownloadFailure(error: unknown): ImageDownloadFailure | undefined {
+function imageDownloadFailure(error: unknown, context: ModelCallContext): ImageDownloadFailure | undefined {
   if (!DownloadError.isInstance(error) && !(error instanceof Error && error.name === "AI_DownloadError")) {
     return undefined;
   }
@@ -372,11 +378,24 @@ function imageDownloadFailure(error: unknown): ImageDownloadFailure | undefined 
   }
   const causeName = typeof cause === "object" && cause !== null ? (cause as { name?: unknown }).name : undefined;
   return {
-    mux: host !== undefined && MUX_MEDIA_HOSTS.has(host),
+    mux: Boolean(context.muxImages) || (host !== undefined && MUX_MEDIA_HOSTS.has(host)),
     status,
     timedOut: status === undefined && (causeName === "TimeoutError" || causeName === "AbortError"),
     refused: status === undefined && cause === undefined,
   };
+}
+
+/**
+ * OpenAI's own failed fetch of an image URL in the prompt. It doesn't say which URL, so it's a
+ * Mux media fetch only when the call says all its images are Mux's.
+ */
+function providerImageFetchFailure(error: unknown, context: ModelCallContext): ImageDownloadFailure | undefined {
+  if (context.provider !== "openai") {
+    return undefined;
+  }
+  const apiError = findProviderCallError(error);
+  const status = apiError && openAIUrlDownloadStatus(apiError.statusCode, apiError.responseBody);
+  return status === undefined ? undefined : { mux: Boolean(context.muxImages), status, timedOut: false, refused: false };
 }
 
 /**
@@ -746,7 +765,12 @@ export function modelCallError(error: unknown, callContext: ModelCallContext, me
   } catch (thrown) {
     normalized = thrown;
   }
-  if (!MuxAiError.is(normalized) && !classifyModelCallError(normalized, context)) {
+  if (!MuxAiError.is(normalized)) {
+    // Returned here, since `modelStepError` classifies again from facts, without `muxImages`.
+    const classified = classifyModelCallError(normalized, context);
+    if (classified) {
+      return classified;
+    }
     // A provider without its own rules: code its API failure by status, as `dependencyError`
     // does for any dependency, instead of leaving it uncoded.
     const apiError = findProviderCallError(normalized);

@@ -306,7 +306,7 @@ async function analyzeStoryboard({
         ],
       },
     ],
-  }), undefined, context).catch((error: unknown) => {
+  }), undefined, { ...context, muxImages: true }).catch((error: unknown) => {
     throw modelStepError(error, "Burned-in captions model call failed", { ...context });
   });
   // Throws model_output_missing when there is no output.

@@ -625,6 +625,68 @@ describe("classifyModelCallError image fetches", () => {
   });
 });
 
+describe("classifyModelCallError image fetches by OpenAI", () => {
+  const storyboardUrl = "https://image.staging.mux.com/abc/storyboard.png?width=640&token=SECRET_JWT";
+  const context = { call: "generate_summary", provider: "openai", model: "gpt-test" };
+  const muxContext = { ...context, muxImages: true };
+
+  function fetchFailure(upstreamStatus: number, statusCode = 400) {
+    const message = `Error while downloading file. Upstream status code: ${upstreamStatus}.`;
+    return new APICallError({
+      message,
+      url: "https://api.openai.com/v1/responses",
+      requestBodyValues: { input: [{ type: "input_image", image_url: storyboardUrl }] },
+      statusCode,
+      responseBody: JSON.stringify({ error: { message, type: "invalid_request_error", code: "invalid_value" } }),
+    });
+  }
+
+  it("codes OpenAI's failed fetch of the call's Mux images as a Mux media fetch, by the image host's status", () => {
+    expect(classifyModelCallError(fetchFailure(404), muxContext)).toMatchObject({
+      code: "asset_resource_not_found",
+      source: "asset",
+      transient: false,
+      facts: { call: "generate_summary", provider: "openai", model: "gpt-test", status: 404, imageFetch: true },
+    });
+    expect(classifyModelCallError(fetchFailure(429), muxContext)).toMatchObject({ code: "dependency_rate_limited", dependency: "mux_video", transient: true });
+    expect(classifyModelCallError(fetchFailure(503), muxContext)).toMatchObject({ code: "dependency_server_error", dependency: "mux_video", transient: true });
+  });
+
+  it("doesn't blame Mux or the asset, or retry, when the call doesn't say its images are Mux's", () => {
+    expect(classifyModelCallError(fetchFailure(404), context)).toMatchObject({ code: "model_call_unclassified", source: "internal", facts: { imageFetch: true, status: 404 } });
+    expect(classifyModelCallError(fetchFailure(503), context)).toMatchObject({ code: "model_call_unclassified", transient: false });
+  });
+
+  it("reads only OpenAI's 400, and leaves its other 400s to its own rules", () => {
+    expect(classifyModelCallError(fetchFailure(404, 500), muxContext)).not.toMatchObject({ facts: { imageFetch: true } });
+    expect(classifyModelCallError(fetchFailure(404), { ...muxContext, provider: "google" })).not.toMatchObject({ facts: { imageFetch: true } });
+    const other = new APICallError({
+      message: "Invalid value for 'temperature'.",
+      url: "https://api.openai.com/v1/responses",
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify({ error: { message: "Invalid value for 'temperature'.", type: "invalid_request_error", code: "invalid_value" } }),
+    });
+    expect(classifyModelCallError(other, muxContext)).toMatchObject({ code: "dependency_request_rejected", dependency: "ai_provider" });
+  });
+
+  it("counts the AI SDK's failed download as Mux's on a custom playback domain when the call says so", () => {
+    const download = new DownloadError({ url: storyboardUrl, statusCode: 404, statusText: "Not Found" });
+
+    expect(classifyModelCallError(download, context)).toMatchObject({ code: "model_call_unclassified", source: "internal" });
+    expect(classifyModelCallError(download, muxContext)).toMatchObject({ code: "asset_resource_not_found", source: "asset" });
+  });
+
+  it("keeps muxImages through modelCallError, and the image URL out of the record", () => {
+    const error = modelCallError(fetchFailure(404), muxContext);
+
+    expect(error).toMatchObject({ code: "asset_resource_not_found", source: "asset" });
+    for (const text of [error.message, JSON.stringify(error.facts), JSON.stringify(error.causes), JSON.stringify(serializeClassification(error)), JSON.stringify(toPublicError(error))]) {
+      expect(text).not.toContain("SECRET_JWT");
+    }
+  });
+});
+
 describe("classifyModelCallError timeouts", () => {
   it("codes our own abortSignal deadline as the provider timing out, step-retried as before", () => {
     const timeout = new DOMException("The operation was aborted due to timeout", "TimeoutError");
