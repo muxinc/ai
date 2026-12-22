@@ -71,18 +71,20 @@ console.log(result.tags);         // ["typescript", "tutorial", "programming"]
 
 Workflows are high-level functions that handle complete media AI tasks end-to-end — fetching data from Mux, calling AI providers, and returning structured results. Most workflows support both video and audio-only assets.
 
-| Workflow | What it does | Providers | Audio-only |
+| Workflow | What it does | `provider` values | Audio-only |
 | --- | --- | --- | :---: |
-| [`getSummaryAndTags`](./docs/WORKFLOWS.md#video-summarization) | Generate titles, descriptions, and tags | OpenAI, Anthropic, Google, Baseten, OpenAI-compatible | Yes |
-| [`getModerationScores`](./docs/WORKFLOWS.md#content-moderation) | Detect inappropriate content | OpenAI, Hive, Google Vision | Yes |
-| [`hasBurnedInCaptions`](./docs/WORKFLOWS.md#burned-in-caption-detection) | Detect hardcoded subtitles in video frames | OpenAI, Anthropic, Google, Baseten, OpenAI-compatible | — |
-| [`askQuestions`](./docs/WORKFLOWS.md#ask-questions) | Answer yes/no questions about asset content | OpenAI, Anthropic, Google, Baseten, OpenAI-compatible | Yes |
-| [`generateChapters`](./docs/WORKFLOWS.md#chapter-generation) | Create chapter markers from transcripts | OpenAI, Anthropic, Google, Baseten, OpenAI-compatible | Yes |
-| [`generateEmbeddings`](./docs/WORKFLOWS.md#embeddings) | Generate vector embeddings for semantic search | OpenAI, Google, Baseten, OpenAI-compatible | Yes |
-| [`generateText`](./docs/WORKFLOWS.md#text-generation) | Write source-grounded posts and articles from a video or audio asset | OpenAI, Anthropic, Google, Baseten, OpenAI-compatible | Yes |
-| [`translateCaptions`](./docs/WORKFLOWS.md#caption-translation) | Translate captions into other languages | OpenAI, Anthropic, Google, Baseten, OpenAI-compatible | Yes |
-| [`editCaptions`](./docs/WORKFLOWS.md#caption-editing) | Edit captions: censor profanity and/or apply static replacements | OpenAI, Anthropic, Google, Baseten, OpenAI-compatible | Yes |
-| [`translateAudio`](./docs/WORKFLOWS.md#audio-dubbing) | Create AI-dubbed audio tracks | ElevenLabs | Yes |
+| [`getSummaryAndTags`](./docs/WORKFLOWS.md#video-summarization) | Generate titles, descriptions, and tags | `openai`, `anthropic`, `google`, `baseten`, `openai-compatible` | Yes |
+| [`getModerationScores`](./docs/WORKFLOWS.md#content-moderation) | Detect inappropriate content | `openai`, `hive`, `google-vision-api` | Yes |
+| [`hasBurnedInCaptions`](./docs/WORKFLOWS.md#burned-in-caption-detection) | Detect hardcoded subtitles in video frames | `openai`, `anthropic`, `google`, `baseten`, `openai-compatible` | — |
+| [`askQuestions`](./docs/WORKFLOWS.md#ask-questions) | Answer yes/no questions about asset content | `openai`, `anthropic`, `google`, `baseten`, `openai-compatible` | Yes |
+| [`generateChapters`](./docs/WORKFLOWS.md#chapter-generation) | Create chapter markers from transcripts | `openai`, `anthropic`, `google`, `baseten`, `openai-compatible` | Yes |
+| [`generateEmbeddings`](./docs/WORKFLOWS.md#embeddings) | Generate vector embeddings for semantic search | `openai`, `google`, `baseten`, `openai-compatible` | Yes |
+| [`generateText`](./docs/WORKFLOWS.md#text-generation) | Write source-grounded posts and articles from a video or audio asset | `openai`, `anthropic`, `google`, `baseten`, `openai-compatible` | Yes |
+| [`translateCaptions`](./docs/WORKFLOWS.md#caption-translation) | Translate captions into other languages | `openai`, `anthropic`, `google`, `baseten`, `openai-compatible` | Yes |
+| [`editCaptions`](./docs/WORKFLOWS.md#caption-editing) | Edit captions: censor profanity and/or apply static replacements | `openai`, `anthropic`, `google`, `baseten`, `openai-compatible` | Yes |
+| [`translateAudio`](./docs/WORKFLOWS.md#audio-dubbing) | Create AI-dubbed audio tracks | `elevenlabs` | Yes |
+
+For Gemini, pass `provider: "google"`. The SDK uses the Gemini Developer API with a [Google AI Studio key](./docs/CREDENTIALS.md#google-generative-ai). Vertex AI is not a built-in provider. For SafeSearch moderation, use `provider: "google-vision-api"` with a [Google Vision key](./docs/CREDENTIALS.md#google-vision-api).
 
 `summarize`, `moderate`, and `generateContextualText` are aliases that match the [Mux Robots workflow names](./docs/WORKFLOWS.md#mux-robots-workflow-names).
 
