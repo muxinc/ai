@@ -54,7 +54,7 @@ Analyzes a Mux video or audio asset and returns AI-generated metadata.
   - `title?: string` - Override title generation guidance
   - `description?: string` - Override description generation guidance
   - `keywords?: string` - Override keywords generation guidance
-  - `qualityGuidelines?: string` - Override quality guidelines
+  - `qualityGuidelines?: string` - Replace the [quality guidance](./PROMPT-CUSTOMIZATION.md#quality-guidelines-for-summaries) for the generated metadata.
 
 **Returns:**
 
