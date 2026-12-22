@@ -87,6 +87,7 @@ describe("playback origin resolution", () => {
     vi.stubEnv("MUX_CUSTOM_DOMAIN", "staging.mux.com");
     const { getMuxMediaOrigins } = await importMuxUrl();
     await expect(getMuxMediaOrigins()).resolves.toContain("https://artifacts.staging.mux.com");
+    await expect(getMuxMediaOrigins({ muxCustomDomain: "" })).resolves.toContain("https://artifacts.staging.mux.com");
   });
 
   it("keeps the legacy overrides' origins when MUX_CUSTOM_DOMAIN is invalid", async () => {

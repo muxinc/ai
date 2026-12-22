@@ -150,7 +150,7 @@ export async function getMuxMediaOrigins(credentials?: WorkflowCredentialsInput)
   "use step";
   const { muxCustomDomain } = await resolveWorkflowCredentials(credentials);
   const origins = [playbackOrigin("image", muxCustomDomain), playbackOrigin("stream", muxCustomDomain)];
-  const customDomain = muxCustomDomain ?? env.MUX_CUSTOM_DOMAIN;
+  const customDomain = muxCustomDomain || env.MUX_CUSTOM_DOMAIN;
   if (customDomain) {
     try {
       origins.push(buildPlaybackOrigin("artifacts", customDomain, "customDomain"));
