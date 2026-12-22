@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.75.2](https://github.com/muxinc/ai/compare/v0.75.1...v0.75.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* **ask-questions:** don't return an answer with an empty reasoning ([#381](https://github.com/muxinc/ai/issues/381)) ([8acbd0e](https://github.com/muxinc/ai/commit/8acbd0edc61a4b3e6a210deaf6899e7409e0ab06))
+* **errors:** code OpenAI's failed image fetch as a Mux media fetch ([#378](https://github.com/muxinc/ai/issues/378)) ([d92be50](https://github.com/muxinc/ai/commit/d92be50cce672a4ca679786922e7368cc99e02aa))
+
 ## [0.75.1](https://github.com/muxinc/ai/compare/v0.75.0...v0.75.1) (2026-12-17)
 
 
