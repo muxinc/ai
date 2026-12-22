@@ -218,4 +218,63 @@ describe("askQuestions classified errors", () => {
     expect(error).toMatchObject({ code: "model_output_invalid", facts: { ...modelFacts, questionIndex: 0 } });
     expect(JSON.stringify(error.facts)).not.toContain("red");
   });
+
+  describe("when the model leaves a reasoning empty", () => {
+    const QUESTIONS = [...QUESTION, { question: "Is it outdoors?" }];
+    const response = (reasoning: string, fields = {}) => {
+      const answers = [ANSWER, { ...ANSWER, ...fields, reasoning }];
+      return {
+        finishReason: "stop",
+        output: { answers },
+        text: JSON.stringify({ answers }),
+        usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+      } as any;
+    };
+
+    it.each([
+      ["an answer", "", {}],
+      ["a whitespace-only answer", "  ", {}],
+      ["a skipped question", "", { answer: "__SKIPPED__", skipped: true }],
+    ])("retries once and counts both calls' tokens: %s", async (_, reasoning, fields) => {
+      vi.mocked(generateText).mockResolvedValueOnce(response(reasoning, fields)).mockResolvedValueOnce(response("Shown on screen."));
+
+      const result = await askQuestions("asset-123", QUESTIONS);
+
+      expect(generateText).toHaveBeenCalledTimes(2);
+      expect(result.answers.map(answer => answer.reasoning)).toEqual(["Shown on screen.", "Shown on screen."]);
+      expect(result.usage).toMatchObject({ inputTokens: 20, outputTokens: 10, totalTokens: 30 });
+    });
+
+    it("codes a reasoning still empty after the retry as model_output_missing", async () => {
+      vi.mocked(generateText).mockResolvedValue(response(""));
+
+      await expect(askQuestions("asset-123", QUESTIONS)).rejects.toMatchObject({
+        code: "model_output_missing",
+        dependency: "ai_provider",
+        transient: false,
+        retryable: true,
+        facts: { ...modelFacts, field: "reasoning", questionIndex: 1 },
+        usage: { inputTokens: 20, outputTokens: 10, totalTokens: 30 },
+      });
+      expect(generateText).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("calls the model once when nothing is empty", async () => {
+    await askQuestions("asset-123", QUESTION);
+
+    expect(generateText).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])("asks for a non-empty reasoning (audio-only: %s)", async (audioOnly) => {
+    vi.mocked(isAudioOnlyAsset).mockReturnValue(audioOnly);
+    vi.mocked(fetchTranscriptForAsset).mockResolvedValue({
+      track: { id: "text-track", language_code: "en", status: "ready", type: "text" },
+      transcriptText: "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nHello.",
+    } as any);
+
+    await askQuestions("asset-123", QUESTION);
+
+    expect(vi.mocked(generateText).mock.calls[0][0].system).toContain("Always write a non-empty reasoning");
+  });
 });

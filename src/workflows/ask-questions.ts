@@ -45,7 +45,7 @@ import {
 import { createLanguageModelFromConfig, resolveLanguageModelConfig } from "../lib/providers.ts";
 import type { ModelIdByProvider, SupportedProvider } from "../lib/providers.ts";
 import { labelStoryboardFrames, storyboardFrameLabel } from "../lib/storyboard-labels.ts";
-import { rethrowWithTokenUsage } from "../lib/token-usage.ts";
+import { aggregateTokenUsage, rethrowWithTokenUsage } from "../lib/token-usage.ts";
 import { signingCredentialsMissingError } from "../lib/url-signing.ts";
 import { resolveMuxSigningContext } from "../lib/workflow-credentials.ts";
 import {
@@ -273,6 +273,9 @@ export type AskQuestionsType = z.infer<AskQuestionsSchema>;
 // Prompts
 // ─────────────────────────────────────────────────────────────────────────────
 
+const NON_EMPTY_REASONING_CONSTRAINT =
+  "Always write a non-empty reasoning for every question, including skipped ones";
+
 const SYSTEM_PROMPT = promptDedent`
   <role>
     You are a video content analyst specializing in classification tasks.
@@ -390,6 +393,7 @@ const SYSTEM_PROMPT = promptDedent`
     - Only describe observable evidence from frames or transcript
     - ${NO_FABRICATION_CONSTRAINT}
     - ${STRUCTURED_DATA_CONSTRAINT}
+    - ${NON_EMPTY_REASONING_CONSTRAINT}
     - Provide reasoning in the same language as the question
   </constraints>
 
@@ -503,6 +507,7 @@ const AUDIO_ONLY_SYSTEM_PROMPT = promptDedent`
     - Only describe observable evidence from transcript content
     - ${NO_FABRICATION_CONSTRAINT}
     - ${STRUCTURED_DATA_CONSTRAINT}
+    - ${NON_EMPTY_REASONING_CONSTRAINT}
     - Provide reasoning in the same language as the question
   </constraints>
 
@@ -764,6 +769,11 @@ function buildResponseSchemaForQuestions(
     new Set(normalizedQuestions.flatMap(allowedAnswersForQuestion)),
   ) as [string, ...string[]];
   return createAskQuestionsSchema(z.enum([...allowed, SKIP_SENTINEL]));
+}
+
+/** The schema accepts empty strings, so an empty reasoning is the model's. */
+function findEmptyReasoning({ answers }: AskQuestionsType): number {
+  return answers.findIndex(({ reasoning }) => !reasoning.trim());
 }
 
 async function analyzeQuestions({
@@ -1090,7 +1100,7 @@ async function askQuestionsInternal(
   }
 
   const modelFacts: MuxAiErrorFacts = { call: "answer_questions", provider: modelConfig.provider, model: modelConfig.modelId, assetId };
-  const analysisResponse = await analyzeQuestions({
+  const analyze = () => analyzeQuestions({
     provider: modelConfig.provider,
     modelId: modelConfig.modelId,
     userPrompt,
@@ -1101,7 +1111,14 @@ async function askQuestionsInternal(
     credentials,
   }).catch((error: unknown) => wrapError(error, `Failed to analyze ${isAudioOnly ? "audio" : "video"} questions with ${modelConfig.provider}`, modelFacts));
 
+  let analysisResponse = await analyze();
   collectedUsage.push(analysisResponse.usage);
+
+  // The model occasionally leaves one answer's reasoning blank; a second call usually fills it.
+  if (findEmptyReasoning(analysisResponse.result) !== -1) {
+    analysisResponse = await analyze();
+    collectedUsage.push(analysisResponse.usage);
+  }
 
   // Validate we got answers for all questions
   if (analysisResponse.result.answers.length !== questions.length) {
@@ -1111,6 +1128,19 @@ async function askQuestionsInternal(
       source: MUX_AI_ERROR_SOURCES.UPSTREAM,
       dependency: MUX_AI_ERROR_DEPENDENCIES.AI_PROVIDER,
       facts: { ...modelFacts, questionCount: questions.length, returnedAnswerCount: analysisResponse.result.answers.length },
+    });
+  }
+
+  const emptyReasoningIndex = findEmptyReasoning(analysisResponse.result);
+  if (emptyReasoningIndex !== -1) {
+    throw new MuxAiError(`Failed to generate reasoning for question ${emptyReasoningIndex} for asset ${assetId} after a retry.`, {
+      code: MUX_AI_ERROR_CODES.MODEL_OUTPUT_MISSING,
+      type: MUX_AI_ERROR_TYPES.PROCESSING_ERROR,
+      source: MUX_AI_ERROR_SOURCES.UPSTREAM,
+      dependency: MUX_AI_ERROR_DEPENDENCIES.AI_PROVIDER,
+      facts: { ...modelFacts, field: "reasoning", questionIndex: emptyReasoningIndex },
+      transient: false,
+      retryable: true,
     });
   }
 
@@ -1232,7 +1262,7 @@ async function askQuestionsInternal(
     answers,
     storyboardUrl: storyboard?.url,
     usage: {
-      ...analysisResponse.usage,
+      ...aggregateTokenUsage(collectedUsage),
       metadata: {
         assetDurationSeconds,
       },
