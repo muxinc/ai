@@ -241,7 +241,9 @@ export async function withContentPolicyAwareRetry<T>(
     return includeRetriedUsage(response, retriedUsage);
   } catch (error) {
     // Classified only once retries are exhausted: the retry loop judges raw provider errors.
-    rethrowWithTokenUsage(classifyModelCallError(error, await resolveImageContext(context)) ?? error, retriedUsage);
+    // Origins only matter for an image fetch, and only a call with images can have one.
+    const imageContext = context.imageUrls?.length ? await resolveImageContext(context) : { ...context, muxOrigins: undefined };
+    rethrowWithTokenUsage(classifyModelCallError(error, imageContext) ?? error, retriedUsage);
   }
 }
 

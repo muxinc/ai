@@ -76,9 +76,22 @@ describe("playback origin resolution", () => {
     await expect(getMuxStreamOrigin()).resolves.toBe("https://stream.staging.mux.com");
   });
 
-  it("gives both origins for a custom domain from the credentials", async () => {
+  it("gives a custom domain's image, stream and shot preview origins", async () => {
     const { getMuxMediaOrigins } = await importMuxUrl();
-    await expect(getMuxMediaOrigins({ muxCustomDomain: "staging.mux.com" })).resolves.toEqual(["https://image.staging.mux.com", "https://stream.staging.mux.com"]);
+    await expect(getMuxMediaOrigins({ muxCustomDomain: "staging.mux.com" }))
+      .resolves
+      .toEqual(["https://image.staging.mux.com", "https://stream.staging.mux.com", "https://artifacts.staging.mux.com"]);
+  });
+
+  it("gives MUX_CUSTOM_DOMAIN's shot preview origin", async () => {
+    vi.stubEnv("MUX_CUSTOM_DOMAIN", "staging.mux.com");
+    const { getMuxMediaOrigins } = await importMuxUrl();
+    await expect(getMuxMediaOrigins()).resolves.toContain("https://artifacts.staging.mux.com");
+  });
+
+  it("gives only the default image and stream origins without a custom domain", async () => {
+    const { getMuxMediaOrigins } = await importMuxUrl();
+    await expect(getMuxMediaOrigins()).resolves.toEqual(["https://image.mux.com", "https://stream.mux.com"]);
   });
 
   it("rejects an invalid MUX_CUSTOM_DOMAIN", async () => {

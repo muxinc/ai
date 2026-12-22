@@ -61,7 +61,7 @@ function normalizeOrigin(value: string, envVarName: LegacyOverrideEnvVarName): s
   return parsed.origin;
 }
 
-function buildPlaybackOrigin(service: MuxPlaybackService, customDomain: string, source: CustomDomainSetting): string {
+function buildPlaybackOrigin(service: MuxPlaybackService | "artifacts", customDomain: string, source: CustomDomainSetting): string {
   const invalidDomainError = customDomainInvalidError(
     `Invalid ${source}. Provide a bare hostname (e.g. "media.example.com") ` +
     `with no scheme, port, credentials, query params, hash fragments, or path.`,
@@ -111,6 +111,10 @@ async function resolveMuxPlaybackOrigin(
 ): Promise<string> {
   "use step";
   const { muxCustomDomain } = await resolveWorkflowCredentials(credentials);
+  return playbackOrigin(service, muxCustomDomain);
+}
+
+function playbackOrigin(service: MuxPlaybackService, muxCustomDomain: string | undefined): string {
   if (muxCustomDomain) {
     return buildPlaybackOrigin(service, muxCustomDomain, "muxCustomDomain");
   }
@@ -138,9 +142,20 @@ export async function getMuxStreamOrigin(credentials?: WorkflowCredentialsInput)
   return resolveMuxPlaybackOrigin("stream", credentials);
 }
 
-/** The origins of Mux's image and stream delivery for these credentials, a custom playback domain's included. */
+/**
+ * The origins Mux serves an asset's media from for these credentials: image and stream delivery,
+ * and with a custom domain (such as staging's) its shot previews' `artifacts.` host.
+ */
 export async function getMuxMediaOrigins(credentials?: WorkflowCredentialsInput): Promise<string[]> {
-  return Promise.all([getMuxImageOrigin(credentials), getMuxStreamOrigin(credentials)]);
+  "use step";
+  const { muxCustomDomain } = await resolveWorkflowCredentials(credentials);
+  const origins = [playbackOrigin("image", muxCustomDomain), playbackOrigin("stream", muxCustomDomain)];
+  if (muxCustomDomain) {
+    origins.push(buildPlaybackOrigin("artifacts", muxCustomDomain, "muxCustomDomain"));
+  } else if (env.MUX_CUSTOM_DOMAIN) {
+    origins.push(buildPlaybackOrigin("artifacts", env.MUX_CUSTOM_DOMAIN, "MUX_CUSTOM_DOMAIN"));
+  }
+  return origins;
 }
 
 export async function getMuxImageBaseUrl(

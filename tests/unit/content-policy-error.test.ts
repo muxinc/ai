@@ -1,6 +1,6 @@
 import { APICallError, DownloadError, generateText, NoObjectGeneratedError, Output, RetryError } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import {
@@ -718,6 +718,16 @@ describe("classifyModelCallError image fetches by the provider", () => {
     await expect(withContentPolicyAwareRetry(fail, { maxRetries: 0 }, { ...staging, muxOrigins: async () => Promise.reject(new TypeError("no credentials")) }))
       .rejects
       .toMatchObject({ code: "model_call_unclassified", source: "internal" });
+  });
+
+  it("doesn't resolve the call's Mux origins when it sent no images", async () => {
+    const muxOrigins = vi.fn(async () => ["https://image.mux.com"]);
+    const fail = async () => {
+      throw fetchFailure(429);
+    };
+
+    await expect(withContentPolicyAwareRetry(fail, { maxRetries: 0 }, { ...openAI, imageUrls: [], muxOrigins })).rejects.toBeDefined();
+    expect(muxOrigins).not.toHaveBeenCalled();
   });
 
   it("keeps the prompt's images through modelCallError", () => {
