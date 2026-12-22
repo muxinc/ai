@@ -109,8 +109,9 @@ export interface ModelCallContext {
   provider: string;
   model?: string;
   /**
-   * Every image URL in the prompt is Mux media this SDK built (a storyboard, thumbnail or shot
-   * preview), on whatever playback domain, so a failed fetch of one is a failed Mux media fetch.
+   * Every image URL in the prompt is the asset's media from Mux's delivery (a storyboard,
+   * thumbnail or shot preview), on any playback domain, so a failed fetch of one is a failed Mux
+   * media fetch.
    */
   muxImages?: boolean;
 }
