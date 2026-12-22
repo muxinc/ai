@@ -89,6 +89,15 @@ describe("playback origin resolution", () => {
     await expect(getMuxMediaOrigins()).resolves.toContain("https://artifacts.staging.mux.com");
   });
 
+  it("keeps the legacy overrides' origins when MUX_CUSTOM_DOMAIN is invalid", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("MUX_CUSTOM_DOMAIN", "https://staging.mux.com");
+    vi.stubEnv("MUX_IMAGE_URL_OVERRIDE", "image.legacy.mux.com");
+    vi.stubEnv("MUX_STREAM_URL_OVERRIDE", "stream.legacy.mux.com");
+    const { getMuxMediaOrigins } = await importMuxUrl();
+    await expect(getMuxMediaOrigins()).resolves.toEqual(["https://image.legacy.mux.com", "https://stream.legacy.mux.com"]);
+  });
+
   it("gives only the default image and stream origins without a custom domain", async () => {
     const { getMuxMediaOrigins } = await importMuxUrl();
     await expect(getMuxMediaOrigins()).resolves.toEqual(["https://image.mux.com", "https://stream.mux.com"]);

@@ -150,10 +150,13 @@ export async function getMuxMediaOrigins(credentials?: WorkflowCredentialsInput)
   "use step";
   const { muxCustomDomain } = await resolveWorkflowCredentials(credentials);
   const origins = [playbackOrigin("image", muxCustomDomain), playbackOrigin("stream", muxCustomDomain)];
-  if (muxCustomDomain) {
-    origins.push(buildPlaybackOrigin("artifacts", muxCustomDomain, "muxCustomDomain"));
-  } else if (env.MUX_CUSTOM_DOMAIN) {
-    origins.push(buildPlaybackOrigin("artifacts", env.MUX_CUSTOM_DOMAIN, "MUX_CUSTOM_DOMAIN"));
+  const customDomain = muxCustomDomain ?? env.MUX_CUSTOM_DOMAIN;
+  if (customDomain) {
+    try {
+      origins.push(buildPlaybackOrigin("artifacts", customDomain, "customDomain"));
+    } catch {
+      // Only legacy overrides can leave an invalid domain unused; their origins still count.
+    }
   }
   return origins;
 }
