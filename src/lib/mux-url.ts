@@ -138,6 +138,11 @@ export async function getMuxStreamOrigin(credentials?: WorkflowCredentialsInput)
   return resolveMuxPlaybackOrigin("stream", credentials);
 }
 
+/** The origins of Mux's image and stream delivery for these credentials, a custom playback domain's included. */
+export async function getMuxMediaOrigins(credentials?: WorkflowCredentialsInput): Promise<string[]> {
+  return Promise.all([getMuxImageOrigin(credentials), getMuxStreamOrigin(credentials)]);
+}
+
 export async function getMuxImageBaseUrl(
   playbackId: string,
   assetType: "storyboard" | "thumbnail",

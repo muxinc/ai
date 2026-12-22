@@ -26,6 +26,7 @@ import {
   getVideoTrackDurationSecondsFromAsset,
   isAudioOnlyAsset,
 } from "../lib/mux-assets.ts";
+import { getMuxMediaOrigins } from "../lib/mux-url.ts";
 import { createSafetyReporter, detectUnexpectedKeysFromRawText } from "../lib/output-safety.ts";
 import type { SafetyReport } from "../lib/output-safety.ts";
 import type {
@@ -542,7 +543,7 @@ async function analyzeVideo(
           userPrompt,
       },
     ],
-  }), undefined, { ...context, imageUrls: imageDataUrl ? [imageDataUrl] : undefined }).catch((error: unknown) => {
+  }), undefined, { ...context, imageUrls: imageDataUrl ? [imageDataUrl] : undefined, muxOrigins: () => getMuxMediaOrigins(credentials) }).catch((error: unknown) => {
     throw modelStepError(error, "Summary generation model call failed", { ...context });
   });
 

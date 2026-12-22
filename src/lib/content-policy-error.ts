@@ -111,11 +111,34 @@ export interface ModelCallContext {
 }
 
 /**
- * A model call's context, with the image URLs in its prompt that the provider fetches itself:
- * when the provider reports that it couldn't fetch one, they say whose image it was. Kept apart
- * from {@link ModelCallContext}, which is spread into facts, since the URLs may be signed.
+ * A model call's context, with what says whose an image in its prompt is. Kept apart from
+ * {@link ModelCallContext}, which is spread into facts, since the URLs may be signed.
  */
-export type ModelCallImageContext = ModelCallContext & { imageUrls?: readonly string[] };
+export type ModelCallImageContext = ModelCallContext & {
+  /** Image URLs in the prompt that the provider fetches itself; it doesn't say which one failed. */
+  imageUrls?: readonly string[];
+  /** Origins of Mux's image and stream delivery for this call, such as a custom playback domain's. */
+  muxOrigins?: readonly string[];
+};
+
+/**
+ * {@link ModelCallImageContext} for {@link withContentPolicyAwareRetry}, whose `muxOrigins` can be
+ * resolved only once the call has failed. If resolving them fails, they're left out.
+ */
+export type ModelCallRetryContext = Omit<ModelCallImageContext, "muxOrigins"> & {
+  muxOrigins?: readonly string[] | (() => Promise<readonly string[]>);
+};
+
+async function resolveImageContext({ muxOrigins, ...context }: ModelCallRetryContext): Promise<ModelCallImageContext> {
+  if (typeof muxOrigins !== "function") {
+    return { ...context, muxOrigins };
+  }
+  try {
+    return { ...context, muxOrigins: await muxOrigins() };
+  } catch {
+    return context;
+  }
+}
 
 function modelCallFacts(context: ModelCallContext): MuxAiErrorFacts {
   return { call: context.call, provider: context.provider, ...(context.model && { model: context.model }) };
@@ -198,7 +221,7 @@ async function normalizeContentPolicyErrors<T>(operation: () => Promise<T>, cont
 export async function withContentPolicyAwareRetry<T>(
   operation: () => Promise<T>,
   retryOptions: RetryOptions | undefined,
-  context: ModelCallImageContext,
+  context: ModelCallRetryContext,
 ): Promise<T> {
   const retriedUsage: TokenUsage[] = [];
   try {
@@ -218,7 +241,7 @@ export async function withContentPolicyAwareRetry<T>(
     return includeRetriedUsage(response, retriedUsage);
   } catch (error) {
     // Classified only once retries are exhausted: the retry loop judges raw provider errors.
-    rethrowWithTokenUsage(classifyModelCallError(error, context) ?? error, retriedUsage);
+    rethrowWithTokenUsage(classifyModelCallError(error, await resolveImageContext(context)) ?? error, retriedUsage);
   }
 }
 
@@ -326,7 +349,7 @@ export function classifyModelCallError(error: unknown, context: ModelCallImageCo
       cause: error,
     }), getErrorTokenUsage(error));
   }
-  const download = imageDownloadFailure(last) ?? providerImageFetchFailure(last, context);
+  const download = imageDownloadFailure(last, context) ?? providerImageFetchFailure(last, context);
   if (download) {
     return withUsage(imageDownloadError(download, context, error), getErrorTokenUsage(error));
   }
@@ -347,7 +370,7 @@ export function classifyModelCallError(error: unknown, context: ModelCallImageCo
 
 /** How the AI SDK's download of a URL in the prompt failed (see {@link imageDownloadFailure}). */
 interface ImageDownloadFailure {
-  /** Whether the URL is on Mux's default image or stream delivery host. */
+  /** Whether the URL is on one of Mux's delivery hosts (see {@link isMuxMediaUrl}). */
   mux: boolean;
   /** The image host's status, when it answered. */
   status?: number;
@@ -357,26 +380,28 @@ interface ImageDownloadFailure {
   refused: boolean;
 }
 
-/**
- * Mux's default delivery hosts, and the host of the shot previews in its shots manifest. A custom
- * playback domain isn't known here, so its URLs read as another host's.
- */
+/** Mux's default delivery hosts, and the host of the shot previews in its shots manifest. */
 const MUX_MEDIA_HOSTS: ReadonlySet<string> = new Set(["image.mux.com", "stream.mux.com", "artifacts.mux.com"]);
+
+/** Whether a URL is on Mux's default delivery hosts or on one of the call's `muxOrigins`. */
+function isMuxMediaUrl(url: unknown, context: ModelCallImageContext): boolean {
+  try {
+    if (typeof url !== "string") {
+      return false;
+    }
+    const parsed = new URL(url);
+    return MUX_MEDIA_HOSTS.has(parsed.hostname) || Boolean(context.muxOrigins?.includes(parsed.origin));
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The AI SDK's failure to download a URL in the prompt (`DownloadError`), read from its
  * status and cause. Matched by name too, since a copy revived across a step boundary fails
  * `isInstance`.
  */
-function isMuxMediaUrl(url: unknown): boolean {
-  try {
-    return typeof url === "string" && MUX_MEDIA_HOSTS.has(new URL(url).hostname);
-  } catch {
-    return false;
-  }
-}
-
-function imageDownloadFailure(error: unknown): ImageDownloadFailure | undefined {
+function imageDownloadFailure(error: unknown, context: ModelCallImageContext): ImageDownloadFailure | undefined {
   if (!DownloadError.isInstance(error) && !(error instanceof Error && error.name === "AI_DownloadError")) {
     return undefined;
   }
@@ -384,7 +409,7 @@ function imageDownloadFailure(error: unknown): ImageDownloadFailure | undefined 
   const status = typeof statusCode === "number" ? statusCode : undefined;
   const causeName = typeof cause === "object" && cause !== null ? (cause as { name?: unknown }).name : undefined;
   return {
-    mux: isMuxMediaUrl(url),
+    mux: isMuxMediaUrl(url, context),
     status,
     timedOut: status === undefined && (causeName === "TimeoutError" || causeName === "AbortError"),
     refused: status === undefined && cause === undefined,
@@ -403,7 +428,10 @@ function providerImageFetchFailure(error: unknown, context: ModelCallImageContex
   if (!APICallError.isInstance(error) && !(error instanceof Error && error.name === "AI_APICallError")) {
     return undefined;
   }
-  const { message, responseBody } = error as { message?: unknown; responseBody?: unknown };
+  const { message, responseBody, statusCode } = error as { message?: unknown; responseBody?: unknown; statusCode?: unknown };
+  if (statusCode !== 400 || (context.provider !== "openai" && context.provider !== "google")) {
+    return undefined;
+  }
   const match = [message, responseBody]
     .map(text => typeof text === "string" ? PROVIDER_IMAGE_FETCH_FAILURE.exec(text) : null)
     .find(Boolean);
@@ -412,7 +440,7 @@ function providerImageFetchFailure(error: unknown, context: ModelCallImageContex
   }
   const imageUrls = context.imageUrls ?? [];
   return {
-    mux: imageUrls.length > 0 && imageUrls.every(isMuxMediaUrl),
+    mux: imageUrls.length > 0 && imageUrls.every(url => isMuxMediaUrl(url, context)),
     status: Number(match[1]),
     timedOut: false,
     refused: false,
@@ -767,7 +795,8 @@ export function canonicalModelProvider(provider: string): string {
  * - an image URL in the prompt that couldn't be fetched, by the AI SDK or by the provider, is a
  *   Mux media fetch on Mux's delivery hosts (coded by status), else `model_call_unclassified`
  *   with `imageFetch`. The provider doesn't say which URL failed, so pass the prompt's image URLs
- *   as `imageUrls` for its failure to be read as Mux's.
+ *   as `imageUrls` for its failure to be read as Mux's, and a custom playback domain's origins as
+ *   `muxOrigins`.
  * - anything else is `model_call_unclassified`, an `internal` failure.
  *
  * The result always carries the call's `call`, `provider` and `model` facts, and its token
@@ -778,7 +807,7 @@ export function canonicalModelProvider(provider: string): string {
  * @param callContext - The call's name and the provider and model it used. `provider` is the SDK's
  *   provider name ("google", "openai", "anthropic"), or the AI SDK model's own `provider` id
  *   ("google.generative-ai", "openai.chat"). Only Google and OpenAI have rules of their own.
- *   `imageUrls`, optional, are the image URLs the prompt passed to the provider by URL.
+ *   `imageUrls` and `muxOrigins` are optional (see {@link ModelCallImageContext}).
  * @param message - The error's internal message (defaults to `<call> failed`).
  */
 export function modelCallError(error: unknown, callContext: ModelCallImageContext, message = `${callContext.call} failed`): MuxAiError {
@@ -789,7 +818,12 @@ export function modelCallError(error: unknown, callContext: ModelCallImageContex
   } catch (thrown) {
     normalized = thrown;
   }
-  if (!MuxAiError.is(normalized) && !classifyModelCallError(normalized, context)) {
+  if (!MuxAiError.is(normalized)) {
+    // Returned here, since `modelStepError` would classify it again without `imageUrls` and `muxOrigins`.
+    const classified = classifyModelCallError(normalized, context);
+    if (classified) {
+      return classified;
+    }
     // A provider without its own rules: code its API failure by status, as `dependencyError`
     // does for any dependency, instead of leaving it uncoded.
     const apiError = findProviderCallError(normalized);
